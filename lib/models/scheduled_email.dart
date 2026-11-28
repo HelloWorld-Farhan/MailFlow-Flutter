@@ -46,6 +46,9 @@ class ScheduledEmail {
   /// Next pending email's scheduled wall-clock timestamp (local time), if any.
   final DateTime? nextSendAt;
 
+  /// Exact local timestamp when the campaign finished sending.
+  final DateTime? completedAt;
+
   ScheduledEmail({
     required this.id,
     required this.senderEmail,
@@ -74,6 +77,7 @@ class ScheduledEmail {
     this.delayMinutes = 0,
     int? lastUpdateEpoch,
     this.nextSendAt,
+    this.completedAt,
   })  : recipientStatuses = recipientStatuses ?? {},
         recipientSendTimes = recipientSendTimes ?? {},
         mergedSourceIds = mergedSourceIds ?? [],
@@ -98,6 +102,7 @@ class ScheduledEmail {
     String? createdAt,
     String? pdfName,
     Map<String, String>? recipientStatuses,
+    Map<String, DateTime>? recipientSendTimes,
     bool? isMerged,
     List<String>? mergedSourceIds,
     Map<String, int>? mergeContributions,
@@ -108,6 +113,8 @@ class ScheduledEmail {
     int? delayMinutes,
     int? lastUpdateEpoch,
     bool autoUpdateEpoch = true,
+    DateTime? nextSendAt,
+    DateTime? completedAt,
   }) {
     return ScheduledEmail(
       id: id ?? this.id,
@@ -126,6 +133,7 @@ class ScheduledEmail {
       createdAt: createdAt ?? this.createdAt,
       pdfName: pdfName ?? this.pdfName,
       recipientStatuses: recipientStatuses ?? this.recipientStatuses,
+      recipientSendTimes: recipientSendTimes ?? this.recipientSendTimes,
       isMerged: isMerged ?? this.isMerged,
       mergedSourceIds: mergedSourceIds ?? this.mergedSourceIds,
       mergeContributions: mergeContributions ?? this.mergeContributions,
@@ -134,6 +142,8 @@ class ScheduledEmail {
       forceWeekend: forceWeekend ?? this.forceWeekend,
       delayMinutes: delayMinutes ?? this.delayMinutes,
       lastUpdateEpoch: autoUpdateEpoch ? DateTime.now().millisecondsSinceEpoch : (lastUpdateEpoch ?? this.lastUpdateEpoch),
+      nextSendAt: nextSendAt ?? this.nextSendAt,
+      completedAt: completedAt ?? this.completedAt,
     );
   }
 
@@ -155,6 +165,7 @@ class ScheduledEmail {
       'createdAt': createdAt,
       'pdfName': pdfName,
       'recipientStatuses': recipientStatuses,
+      'recipientSendTimes': recipientSendTimes.map((k, v) => MapEntry(k, v.toIso8601String())),
       'isMerged': isMerged,
       'mergedSourceIds': mergedSourceIds,
       'mergeContributions': mergeContributions,
@@ -163,10 +174,20 @@ class ScheduledEmail {
       'forceWeekend': forceWeekend,
       'delayMinutes': delayMinutes,
       'lastUpdateEpoch': lastUpdateEpoch,
+      'nextSendAt': nextSendAt?.toIso8601String(),
+      'completedAt': completedAt?.toIso8601String(),
     };
   }
 
   factory ScheduledEmail.fromMap(Map<String, dynamic> map) {
+    final rawSendTimes = map['recipientSendTimes'];
+    final parsedSendTimes = <String, DateTime>{};
+    if (rawSendTimes is Map) {
+      rawSendTimes.forEach((k, v) {
+        final dt = DateTime.tryParse(v.toString())?.toLocal();
+        if (dt != null) parsedSendTimes[k.toString()] = dt;
+      });
+    }
     return ScheduledEmail(
       id: map['id'],
       senderEmail: map['senderEmail'] ?? '',
@@ -186,6 +207,7 @@ class ScheduledEmail {
       recipientStatuses: map['recipientStatuses'] != null
           ? Map<String, String>.from(map['recipientStatuses'])
           : {},
+      recipientSendTimes: parsedSendTimes,
       isMerged: map['isMerged'] ?? false,
       mergedSourceIds: map['mergedSourceIds'] != null
           ? List<String>.from(map['mergedSourceIds'])
@@ -204,6 +226,8 @@ class ScheduledEmail {
       forceWeekend: map['forceWeekend'] ?? false,
       delayMinutes: map['delayMinutes'] ?? 0,
       lastUpdateEpoch: map['lastUpdateEpoch'],
+      nextSendAt: map['nextSendAt'] != null ? DateTime.tryParse(map['nextSendAt'].toString())?.toLocal() : null,
+      completedAt: map['completedAt'] != null ? DateTime.tryParse(map['completedAt'].toString())?.toLocal() : null,
     );
   }
 

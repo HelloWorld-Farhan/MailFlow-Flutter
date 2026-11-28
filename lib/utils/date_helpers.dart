@@ -13,6 +13,29 @@ class DateHelpers {
   static String formatDmy(DateTime dt) =>
       '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
 
+  static String formatTime(DateTime dt, {bool withSeconds = false}) {
+    final h = (dt.hour % 12 == 0 ? 12 : dt.hour % 12).toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    final s = withSeconds ? ':${dt.second.toString().padLeft(2, '0')}' : '';
+    final ap = dt.hour >= 12 ? 'PM' : 'AM';
+    return '$h:$m$s $ap';
+  }
+
+  static String formatShortDateTime(
+    DateTime dt, {
+    DateTime? referenceDate,
+    bool withSeconds = false,
+  }) {
+    final time = formatTime(dt, withSeconds: withSeconds);
+    if (referenceDate == null ||
+        (dt.year == referenceDate.year &&
+            dt.month == referenceDate.month &&
+            dt.day == referenceDate.day)) {
+      return time;
+    }
+    return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')} $time';
+  }
+
   static String todayDmy() => formatDmy(DateTime.now());
 
   static DateTime? parseDmy(String dateStr) {

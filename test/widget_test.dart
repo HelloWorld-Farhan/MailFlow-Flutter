@@ -357,4 +357,46 @@ void main() {
     await StorageService.deleteDraft('draft_1');
     expect(await StorageService.getDrafts(), isEmpty);
   });
+
+  test('DateHelpers.formatTime and formatShortDateTime format exact timestamps', () {
+    final start = DateTime(2026, 11, 29, 14, 5, 9);
+    final sameDay = DateTime(2026, 11, 29, 14, 7, 42);
+    final nextDay = DateTime(2026, 11, 30, 9, 3, 5);
+
+    expect(DateHelpers.formatTime(start), '02:05 PM');
+    expect(DateHelpers.formatTime(start, withSeconds: true), '02:05:09 PM');
+    expect(
+      DateHelpers.formatShortDateTime(sameDay, referenceDate: start, withSeconds: true),
+      '02:07:42 PM',
+    );
+    expect(
+      DateHelpers.formatShortDateTime(nextDay, referenceDate: start, withSeconds: true),
+      '30/11 09:03:05 AM',
+    );
+  });
+
+  test('ScheduledEmail preserves recipientSendTimes, nextSendAt, and completedAt across toMap/fromMap', () {
+    final t1 = DateTime(2026, 11, 29, 14, 0, 5);
+    final t2 = DateTime(2026, 11, 29, 14, 2, 11);
+    final email = ScheduledEmail(
+      id: 'c1',
+      senderEmail: 'sender@gmail.com',
+      type: 'Multiple',
+      recipients: ['a@test.com', 'b@test.com'],
+      subject: 'Subj',
+      body: 'Body',
+      scheduledDate: '29/11/2026',
+      scheduledTime: '02:00 PM',
+      status: 'Success',
+      recipientSendTimes: {'a@test.com': t1, 'b@test.com': t2},
+      nextSendAt: t2,
+      completedAt: t2,
+    );
+
+    final restored = ScheduledEmail.fromMap(email.toMap());
+    expect(restored.recipientSendTimes['a@test.com'], t1);
+    expect(restored.recipientSendTimes['b@test.com'], t2);
+    expect(restored.nextSendAt, t2);
+    expect(restored.completedAt, t2);
+  });
 }

@@ -211,7 +211,7 @@ class BackendService {
     const baseSelect =
         '?select=id,schedule_name,sender_email,type,subject,body,daily_limit,delay_minutes,'
         'total_count,sent_count,failed_count,status,force_weekend,queued_after,'
-        'pdf_name,scheduled_date,scheduled_time,merge_meta,created_at,'
+        'pdf_name,scheduled_date,scheduled_time,merge_meta,created_at,updated_at,'
         'email_jobs(recipient_email,status,error_message,send_at,sent_at)';
 
     final filteredUri = Uri.parse(
@@ -291,6 +291,7 @@ class BackendService {
     final statuses = <String, String>{};
     final sendTimes = <String, DateTime>{};
     DateTime? nextSendAt;
+    DateTime? latestSentAt;
     for (final j in jobs) {
       final jm = j as Map<String, dynamic>;
       final email = (jm['recipient_email'] ?? '').toString();
@@ -299,6 +300,9 @@ class BackendService {
       final js = (jm['status'] ?? 'pending').toString();
       final scheduledDt = DateTime.tryParse((jm['send_at'] ?? '').toString())?.toLocal();
       final sentDt = DateTime.tryParse((jm['sent_at'] ?? '').toString())?.toLocal();
+      if (sentDt != null && (latestSentAt == null || sentDt.isAfter(latestSentAt))) {
+        latestSentAt = sentDt;
+      }
       if (js == 'sending') {
         statuses[email] = 'inProcess';
         if (scheduledDt != null) sendTimes[email] = scheduledDt;
@@ -336,12 +340,11 @@ class BackendService {
 
     final mergeMeta = row['merge_meta'] as Map<String, dynamic>?;
     final createdAtIso = (row['created_at'] ?? '').toString();
-    String? createdAtStr;
     final parsedCreated = DateTime.tryParse(createdAtIso)?.toLocal();
-    if (parsedCreated != null) {
-      createdAtStr =
-          '${parsedCreated.day.toString().padLeft(2, '0')}/${parsedCreated.month.toString().padLeft(2, '0')}/${parsedCreated.year}';
-    }
+    final createdAtStr = parsedCreated != null ? DateHelpers.formatDmy(parsedCreated) : null;
+    final completedAt = rawStatus == 'Completed'
+        ? (latestSentAt ?? DateTime.tryParse((row['updated_at'] ?? '').toString())?.toLocal())
+        : null;
 
     return ScheduledEmail(
       id: (row['id'] ?? '').toString(),
@@ -376,6 +379,7 @@ class BackendService {
       forceWeekend: row['force_weekend'] == true,
       delayMinutes: (mergeMeta?['delayMinutes'] as num?)?.toInt() ?? (row['delay_minutes'] as num?)?.toInt() ?? 0,
       nextSendAt: nextSendAt,
+      completedAt: completedAt,
     );
   }
 

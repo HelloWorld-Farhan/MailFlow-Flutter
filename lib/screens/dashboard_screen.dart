@@ -1444,7 +1444,12 @@ class _EmailCard extends StatelessWidget {
                             )),
                           ]),
                           const SizedBox(height: 2),
-                          Text(item.scheduledTime, style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid)),
+                          Text(
+                            item.status == 'Success' && item.completedAt != null
+                                ? 'Start: ${item.scheduledTime}  •  End: ${DateHelpers.formatShortDateTime(item.completedAt!, referenceDate: DateHelpers.parseDmy(item.scheduledDate))}'
+                                : item.scheduledTime,
+                            style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid),
+                          ),
                           if (total > 1) ...[
                             const SizedBox(height: 3),
                             Text(
@@ -2384,12 +2389,11 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                     startDt?.add(Duration(minutes: idx * email.delayMinutes));
                                 final timeLabel = sendDt == null
                                     ? null
-                                    : () {
-                                        final h = sendDt.hour % 12 == 0 ? 12 : sendDt.hour % 12;
-                                        final m = sendDt.minute.toString().padLeft(2, '0');
-                                        final ap = sendDt.hour >= 12 ? 'PM' : 'AM';
-                                        return '${h.toString().padLeft(2, '0')}:$m $ap';
-                                      }();
+                                    : DateHelpers.formatShortDateTime(
+                                        sendDt,
+                                        referenceDate: startDt,
+                                        withSeconds: true,
+                                      );
                                 IconData icon;
                                 Color color;
                                 if (rStatus == 'sent' || (rStatus == null && email.status == 'Success')) {
@@ -2515,7 +2519,11 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                       final wd = DateHelpers.weekdayName(email.scheduledDate);
                                       return _infoRow(Icons.calendar_today_rounded, 'Date', '${email.scheduledDate}${wd.isNotEmpty ? ' ($wd)' : ''}');
                                     }),
-                                    _infoRow(Icons.access_time_rounded, 'Time', email.scheduledTime),
+                                    if (email.completedAt != null) ...[
+                                      _infoRow(Icons.play_circle_outline_rounded, 'Started', '${email.scheduledDate} • ${email.scheduledTime}'),
+                                      _infoRow(Icons.check_circle_outline_rounded, 'Completed', '${DateHelpers.formatDmy(email.completedAt!)} • ${DateHelpers.formatTime(email.completedAt!, withSeconds: true)}'),
+                                    ] else
+                                      _infoRow(Icons.access_time_rounded, 'Time', email.scheduledTime),
                                     if (email.type == 'PDF' || email.isMerged)
                                       _infoRow(Icons.speed_rounded, 'Daily Limit', '${email.dailyLimit > 0 ? email.dailyLimit : 40} emails / day'),
                                   ],
@@ -3084,8 +3092,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
     // Prevent using an exhausted sender (50/50) for Today; auto-transfer to Tomorrow
     if (_currentSenderUsage >= 50 && _dateController.text.trim() == DateHelpers.todayDmy()) {
       final tmr = DateTime.now().add(const Duration(days: 1));
-      _dateController.text =
-          '${tmr.day.toString().padLeft(2, '0')}/${tmr.month.toString().padLeft(2, '0')}/${tmr.year}';
+      _dateController.text = DateHelpers.formatDmy(tmr);
       _showMsg('date', 'Daily 50/50 limit reached today — date moved to Tomorrow. Tap Save to confirm.');
       return;
     }
@@ -3168,7 +3175,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       delayMinutes: _delayMinutes,
       // testing: weekend sending enabled until user asks to restore weekday-only
       forceWeekend: true,
-      createdAt: widget.editEmail?.createdAt ?? '${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year}',
+      createdAt: widget.editEmail?.createdAt ?? DateHelpers.todayDmy(),
     );
 
     // â”€â”€ PDF Conflict check for future dates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -4511,8 +4518,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       onTap: () {
                         final tmr = DateTime.now().add(const Duration(days: 1));
                         setState(() {
-                          _dateController.text =
-                              '${tmr.day.toString().padLeft(2, '0')}/${tmr.month.toString().padLeft(2, '0')}/${tmr.year}';
+                          _dateController.text = DateHelpers.formatDmy(tmr);
                         });
                       },
                       child: Container(
@@ -4566,8 +4572,7 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
   final TextEditingController controller;
   const _DateFieldWithQuickButtons({required this.controller});
 
-  static String _formatDate(DateTime dt) =>
-      '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+  static String _formatDate(DateTime dt) => DateHelpers.formatDmy(dt);
 
   @override
   Widget build(BuildContext context) {
@@ -4801,7 +4806,7 @@ class _ResendModalState extends State<_ResendModal> {
       id: widget.email.id, // Overwrite existing schedule
       scheduleName: resendName,
       status: 'Scheduled',
-      createdAt: '${DateTime.now().day.toString().padLeft(2, '0')}/${DateTime.now().month.toString().padLeft(2, '0')}/${DateTime.now().year}',
+      createdAt: DateHelpers.todayDmy(),
       scheduledDate: _dateController.text,
       scheduledTime: '${_timeController.text} ${_isAm ? "AM" : "PM"}',
       sentCount: 0,

@@ -138,8 +138,7 @@ class StorageService {
     }
     final now = DateTime.now();
     final today = DateHelpers.todayDmy();
-    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
-    final nowTime = '${h12.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'PM' : 'AM'}';
+    final nowTime = DateHelpers.formatTime(now);
     for (final raw in newEmails) {
       final email = raw.trim().toLowerCase();
       if (email.isEmpty) continue;
