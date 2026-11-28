@@ -1463,17 +1463,22 @@ class _EmailCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
                         Row(children: [
-                           // Resend button — show when done or failed
-                          if (_isSuccess || _isFailed || item.status.startsWith('Daily limit') || item.status.startsWith('Limit Reached'))
+                          if (_isSuccess || _isFailed || item.status.startsWith('Daily limit') || item.status.startsWith('Limit Reached')) ...[
                             _ActionBtn(icon: Icons.replay_circle_filled_rounded, color: AppTheme.primaryBlue, onTap: onResend),
-                          // Edit button — show for everything except completed
-                          if (!_isSuccess && !_isFailed)
+                            const SizedBox(width: 6),
+                          ],
+                          if (!_isSuccess && !_isFailed) ...[
                             _ActionBtn(icon: Icons.edit_rounded, color: AppTheme.primaryBlue, onTap: onEdit),
-                          if (_isPausable && (_isActive || item.status == 'Scheduled'))
+                            const SizedBox(width: 6),
+                          ],
+                          if (_isPausable && (_isActive || item.status == 'Scheduled')) ...[
                             _ActionBtn(icon: Icons.pause_circle_rounded, color: AppTheme.warningAmber, onTap: onStop),
-                          if (_isPausable && _isPaused)
+                            const SizedBox(width: 6),
+                          ],
+                          if (_isPausable && _isPaused) ...[
                             _ActionBtn(icon: Icons.play_circle_rounded, color: AppTheme.successGreen, onTap: onResume),
-                          const SizedBox(width: 4),
+                            const SizedBox(width: 6),
+                          ],
                           _ActionBtn(icon: Icons.delete_rounded, color: AppTheme.errorRed, onTap: onDelete),
                         ]),
                       ],
@@ -1521,15 +1526,17 @@ class _ActionBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 32, height: 32,
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(8),
+    return Material(
+      color: color.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: SizedBox(
+          width: 38,
+          height: 38,
+          child: Icon(icon, color: color, size: 18),
         ),
-        child: Icon(icon, color: color, size: 16),
       ),
     );
   }
@@ -2666,6 +2673,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
   int _delayMinutes = 2; // Default 2 min between emails (anti-spam)
   bool _isCustomDelay = false;
   final _customDelayController = TextEditingController();
+  String? _delayMsg;
   String? _senderMsg; bool _isSenderErr = false;
   String? _recipientMsg; bool _isRecipientErr = false;
   String? _dateMsg; bool _isDateErr = false;
@@ -2689,7 +2697,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
   Timer? _senderLookupDebounce;
 
   bool get _isDraftNameLocked =>
-      widget.isDraft && (widget.editEmail?.scheduleName?.trim().isNotEmpty ?? false);
+      (widget.editEmail != null && !widget.isDraft) ||
+      (widget.isDraft && (widget.editEmail?.scheduleName?.trim().isNotEmpty ?? false));
 
   void _onScheduleNameChanged() {
     if (_isDraftNameLocked) return;
@@ -3060,6 +3069,15 @@ class _ScheduleModalState extends State<_ScheduleModal>
       if (_scheduleNameController.text.trim().isEmpty) { _showMsg('scheduleName', 'Please provide a schedule name.'); return; }
     }
     
+    if ((_sendType == 'Multiple' || _sendType == 'PDF') && _isCustomDelay) {
+      final parsed = int.tryParse(_customDelayController.text.trim());
+      if (parsed == null || parsed < 1 || parsed > 120) {
+        setState(() => _delayMsg = 'Enter a valid custom delay between 1 and 120 minutes.');
+        return;
+      }
+      _delayMinutes = parsed;
+    }
+
     if (_sendType == 'PDF') {
       final inputLimit = int.tryParse(_dailyLimitController.text.trim()) ?? 0;
       if (inputLimit < 1 || inputLimit > 50) {
@@ -3495,7 +3513,9 @@ class _ScheduleModalState extends State<_ScheduleModal>
                           const Icon(Icons.lock_rounded, size: 13, color: AppTheme.textLight),
                           const SizedBox(width: 5),
                           Text(
-                            'Schedule name cannot be changed while editing a draft',
+                            widget.isDraft
+                                ? 'Schedule name cannot be changed while editing a draft'
+                                : 'Schedule name cannot be changed while editing',
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 12,
@@ -3653,10 +3673,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     },
                     fieldViewBuilder: (ctx, ctrl, focus, onSubmit) {
                       if (_senderController.text.isNotEmpty && ctrl.text.isEmpty) ctrl.text = _senderController.text;
+                      final isSenderEditLocked = widget.editEmail != null && !widget.isDraft;
                       return TextField(
                         controller: ctrl,
                         focusNode: focus,
-                        readOnly: _isAuthenticated,
+                        readOnly: _isAuthenticated || isSenderEditLocked,
                         onChanged: (v) => _senderController.text = v,
                         decoration: InputDecoration(
                           hintText: 'your@gmail.com',
@@ -3665,19 +3686,23 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               ? Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.verified_rounded, color: AppTheme.successGreen),
-                                    IconButton(
-                                      tooltip: 'Switch sender',
-                                      icon: const Icon(Icons.edit_outlined, size: 18),
-                                      onPressed: () {
-                                        setState(() {
-                                          _isAuthenticated = false;
-                                          _senderController.clear();
-                                          ctrl.clear();
-                                        });
-                                        focus.requestFocus();
-                                      },
+                                    Icon(
+                                      isSenderEditLocked ? Icons.lock_rounded : Icons.verified_rounded,
+                                      color: isSenderEditLocked ? AppTheme.textLight : AppTheme.successGreen,
                                     ),
+                                    if (!isSenderEditLocked)
+                                      IconButton(
+                                        tooltip: 'Switch sender',
+                                        icon: const Icon(Icons.edit_outlined, size: 18),
+                                        onPressed: () {
+                                          setState(() {
+                                            _isAuthenticated = false;
+                                            _senderController.clear();
+                                            ctrl.clear();
+                                          });
+                                          focus.requestFocus();
+                                        },
+                                      ),
                                   ],
                                 )
                               : null,
@@ -4193,6 +4218,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                     onTap: () => setState(() {
                                       _isCustomDelay = false;
                                       _delayMinutes = min;
+                                      _delayMsg = null;
                                     }),
                                     child: AnimatedContainer(
                                       duration: const Duration(milliseconds: 200),
@@ -4220,9 +4246,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                 child: GestureDetector(
                                   onTap: () => setState(() {
                                     _isCustomDelay = true;
-                                    if (_customDelayController.text.trim().isEmpty) {
-                                      _customDelayController.text = '$_delayMinutes';
-                                    }
+                                    _customDelayController.clear();
+                                    _delayMsg = null;
                                   }),
                                   child: AnimatedContainer(
                                     duration: const Duration(milliseconds: 200),
@@ -4255,9 +4280,16 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                               onChanged: (val) {
                                 final parsed = int.tryParse(val.trim());
-                                if (parsed != null && parsed >= 1 && parsed <= 120) {
-                                  setState(() => _delayMinutes = parsed);
-                                }
+                                setState(() {
+                                  if (parsed != null && parsed >= 1 && parsed <= 120) {
+                                    _delayMinutes = parsed;
+                                    _delayMsg = null;
+                                  } else if (val.trim().isNotEmpty) {
+                                    _delayMsg = 'Enter minutes between 1 and 120';
+                                  } else {
+                                    _delayMsg = null;
+                                  }
+                                });
                               },
                               decoration: InputDecoration(
                                 hintText: 'Enter delay in minutes (1–120)',
@@ -4268,6 +4300,19 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                               ),
                             ),
+                            if (_delayMsg != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6, left: 2),
+                                child: Text(
+                                  _delayMsg!,
+                                  style: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppTheme.errorRed,
+                                  ),
+                                ),
+                              ),
                           ],
                         ],
                       ),
