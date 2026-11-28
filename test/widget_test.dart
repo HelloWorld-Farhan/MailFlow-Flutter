@@ -9,6 +9,7 @@ import 'package:mailflow/services/storage_service.dart';
 import 'package:mailflow/main.dart';
 import 'package:mailflow/theme/app_theme.dart';
 import 'package:mailflow/widgets/glass_widgets.dart';
+import 'package:mailflow/widgets/html_preview_widget.dart';
 import 'package:mailflow/widgets/update_dialog.dart';
 import 'package:mailflow/services/update_service.dart';
 import 'package:mailflow/utils/date_helpers.dart';
@@ -398,5 +399,34 @@ void main() {
     expect(restored.recipientSendTimes['b@test.com'], t2);
     expect(restored.nextSendAt, t2);
     expect(restored.completedAt, t2);
+  });
+
+  testWidgets('HtmlPreviewBox and CodePreviewToggle render HTML and switch modes',
+      (WidgetTester tester) async {
+    bool preview = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, setState) => Scaffold(
+            body: Column(
+              children: [
+                CodePreviewToggle(
+                  showPreview: preview,
+                  onChanged: (v) => setState(() => preview = v),
+                ),
+                const HtmlPreviewBox(
+                  htmlContent: '<p>Hello <b>World</b></p><a href="https://example.com">Visit</a>',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Code'), findsOneWidget);
+    expect(find.text('Preview'), findsOneWidget);
+    await tester.tap(find.text('Preview'));
+    await tester.pumpAndSettle();
+    expect(preview, isTrue);
   });
 }

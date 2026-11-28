@@ -5,6 +5,7 @@ import '../models/template_item.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_widgets.dart';
+import '../widgets/html_preview_widget.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -53,26 +54,57 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       builder: (dialogContext) {
         String? nameError;
         String? contentError;
+        bool showPreview = false;
         return StatefulBuilder(
           builder: (context, setModalState) {
             return Dialog(
               backgroundColor: AppTheme.cardBg(context),
+              insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(24),
                 side: BorderSide(color: AppTheme.border(context)),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
                 child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        editItem == null ? 'New $type' : 'Edit $type',
-                        style: TextStyle(fontFamily: 'Outfit', fontSize: 20, fontWeight: FontWeight.w700, color: AppTheme.textPrimary(context)),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              type == 'Subject' ? Icons.subject_rounded : Icons.code_rounded,
+                              color: AppTheme.primaryBlue,
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              editItem == null ? 'New $type Template' : 'Edit $type Template',
+                              style: TextStyle(
+                                fontFamily: 'Outfit',
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary(context),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(context)),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 16),
                       TextField(
                         controller: nameController,
                         onChanged: (_) {
@@ -80,6 +112,9 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                         },
                         decoration: InputDecoration(
                           labelText: 'Template Name',
+                          hintText: type == 'Subject'
+                              ? 'e.g. Follow-up Subject'
+                              : 'e.g. Welcome Onboarding Email',
                           labelStyle: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
                           floatingLabelBehavior: FloatingLabelBehavior.always,
                           filled: true,
@@ -101,35 +136,61 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                         Text(nameError!, style: const TextStyle(color: AppTheme.errorRed, fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600)),
                       ],
                       const SizedBox(height: 16),
-                      TextField(
-                        controller: contentController,
-                        minLines: type == 'Body' ? 8 : 4,
-                        maxLines: type == 'Body' ? 15 : 8,
-                        onChanged: (_) {
-                          if (contentError != null) {
-                            setModalState(() => contentError = null);
-                          }
-                        },
-                        decoration: InputDecoration(
-                          labelText: type == 'Subject' ? 'Subject Line' : 'Email Body (HTML)',
-                          hintText: type == 'Subject' ? 'Enter subject template...' : 'Enter HTML body... (e.g. <b>Hello</b><br>World)',
-                          labelStyle: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
-                          floatingLabelBehavior: FloatingLabelBehavior.always,
-                          alignLabelWithHint: true,
-                          filled: true,
-                          fillColor: AppTheme.inputBg(context),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.primaryBlue.withValues(alpha: 0.2))),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue.withValues(alpha: 0.2)),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue, width: 2),
+                      if (type == 'Body') ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Email Body (HTML)',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textSecondary(context),
+                              ),
+                            ),
+                            CodePreviewToggle(
+                              showPreview: showPreview,
+                              onChanged: (v) => setModalState(() => showPreview = v),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      if (type == 'Body' && showPreview)
+                        HtmlPreviewBox(htmlContent: contentController.text, minHeight: 205)
+                      else
+                        TextField(
+                          controller: contentController,
+                          minLines: type == 'Body' ? 8 : 4,
+                          maxLines: type == 'Body' ? 14 : 8,
+                          onChanged: (_) {
+                            if (contentError != null) {
+                              setModalState(() => contentError = null);
+                            }
+                          },
+                          decoration: InputDecoration(
+                            labelText: type == 'Subject' ? 'Subject Line' : null,
+                            hintText: type == 'Subject'
+                                ? 'e.g. Quick question about {{company}}'
+                                : 'Paste or write HTML body...\nExample:\n<p>Hi there,</p>\n<p>Check out <a href="https://example.com">our link</a>.</p>',
+                            labelStyle: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
+                            floatingLabelBehavior: FloatingLabelBehavior.always,
+                            alignLabelWithHint: true,
+                            filled: true,
+                            fillColor: AppTheme.inputBg(context),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.primaryBlue.withValues(alpha: 0.2))),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue.withValues(alpha: 0.2)),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue, width: 2),
+                            ),
                           ),
                         ),
-                      ),
                       if (contentError != null) ...[
                         const SizedBox(height: 8),
                         Container(
@@ -271,6 +332,17 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
+                    tooltip: 'Preview',
+                    icon: const Icon(Icons.visibility_rounded, color: AppTheme.primaryBlue),
+                    onPressed: () => showHtmlPreviewDialog(
+                      context,
+                      title: item.name,
+                      htmlContent: item.content,
+                      isSubject: type == 'Subject',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy',
                     icon: Icon(Icons.copy_rounded, color: AppTheme.textSecondary(context)),
                     onPressed: () {
                       import_services.Clipboard.setData(import_services.ClipboardData(text: item.content));
@@ -280,10 +352,12 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                     },
                   ),
                   IconButton(
+                    tooltip: 'Edit',
                     icon: const Icon(Icons.edit_rounded, color: AppTheme.primaryBlue),
                     onPressed: () => _showTemplateModal(editItem: item, type: type),
                   ),
                   IconButton(
+                    tooltip: 'Delete',
                     icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed),
                     onPressed: () => _deleteTemplate(item.id),
                   ),

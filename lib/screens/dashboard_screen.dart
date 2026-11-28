@@ -24,6 +24,7 @@ import 'settings_screen.dart';
 import 'email_limit_screen.dart';
 import '../models/template_item.dart';
 import '../widgets/glass_widgets.dart';
+import '../widgets/html_preview_widget.dart';
 import '../widgets/update_dialog.dart';
 import '../services/update_service.dart';
 import '../services/notification_service.dart';
@@ -44,6 +45,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   List<ScheduledEmail> _history = [];
   List<ScheduledEmail> _drafts = [];
   int _selectedTab = 0; // 0: Ongoing, 1: Completed, 2: Drafts
+  int _tabSlideDir = 1;
   bool _isLoading = true;
   int _totalDailySent = 0;
 
@@ -277,6 +279,24 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Future<void> _applyLoadedHistory(List<ScheduledEmail> history, int totalSent) async {
     _historyNotifier.value = history;
+    // Remove stale local drafts that already exist in Ongoing/Completed schedules.
+    final activeNames = history
+        .map((e) => e.scheduleName?.trim().toLowerCase() ?? '')
+        .where((n) => n.isNotEmpty)
+        .toSet();
+    if (activeNames.isNotEmpty && _drafts.isNotEmpty) {
+      final stale = _drafts
+          .where((d) => activeNames.contains(d.scheduleName?.trim().toLowerCase() ?? ''))
+          .toList();
+      for (final d in stale) {
+        await StorageService.deleteDraft(d.id);
+      }
+      if (stale.isNotEmpty) {
+        _drafts = _drafts
+            .where((d) => !activeNames.contains(d.scheduleName?.trim().toLowerCase() ?? ''))
+            .toList();
+      }
+    }
     final events = await NotificationService.handleSnapshot(history);
     if (!mounted) return;
     setState(() {
@@ -610,13 +630,29 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
       body: ResponsiveCenter(
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(),
-          slivers: [
-          // ── App Bar ───────────────────────────────────────────────────────
-          SliverAppBar(
-            floating: true,
-            backgroundColor: Colors.transparent,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragEnd: (details) {
+            final vx = details.primaryVelocity ?? 0;
+            if (vx < -250 && _selectedTab < 2) {
+              setState(() {
+                _tabSlideDir = 1;
+                _selectedTab++;
+              });
+            } else if (vx > 250 && _selectedTab > 0) {
+              setState(() {
+                _tabSlideDir = -1;
+                _selectedTab--;
+              });
+            }
+          },
+          child: CustomScrollView(
+            physics: const BouncingScrollPhysics(),
+            slivers: [
+            // ── Sticky App Bar (Home Page Only) ────────────────────────────
+            SliverAppBar(
+              pinned: true,
+              backgroundColor: Colors.transparent,
             flexibleSpace: buildGlassAppBarBackground(),
             elevation: 0,
             surfaceTintColor: Colors.transparent,
@@ -1086,49 +1122,73 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
 
-          // Email list
-          _isLoading && _selectedTab != 2
-              ? const SliverFillRemaining(
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : displayedList.isEmpty
-                  ? SliverFillRemaining(
-                      child: _selectedTab == 2
-                          ? Center(
-                              child: Text(
-                                'No saved drafts yet',
-                                style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
-                              ),
-                            )
-                          : _EmptyState(onTap: () => _openScheduleModal()),
-                    )
-                  : SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
-                      sliver: SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) {
-                            final item = displayedList[index];
-                            final isDraftTab = _selectedTab == 2;
-                            return _EmailCard(
-                              item: item,
-                              index: index,
-                              nowNotifier: isDraftTab ? null : _nowNotifier,
-                              onTap: () => isDraftTab
-                                  ? _openScheduleModal(existingEmail: item, isDraft: true)
-                                  : _showEmailDetails(item),
-                              onEdit: () => _openScheduleModal(existingEmail: item, isDraft: isDraftTab),
-                              onResend: () => _openResendModal(item),
-                              onDelete: () => isDraftTab ? _deleteDraft(item) : _deleteEmail(item),
-                              onStop: () => _stopEmail(item),
-                              onResume: () => _resumeEmail(item),
-                            );
-                          },
-                          childCount: displayedList.length,
-                        ),
-                      ),
-                    ),
+          // Email list (supports horizontal swipe between Ongoing / Completed / Drafts)
+          SliverToBoxAdapter(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, anim) {
+                final beginOffset = Offset(_tabSlideDir * 0.14, 0);
+                return FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
+                    child: child,
+                  ),
+                );
+              },
+              child: KeyedSubtree(
+                key: ValueKey<int>(_selectedTab),
+                child: _isLoading && _selectedTab != 2
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 80),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    : displayedList.isEmpty
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 56),
+                            child: _selectedTab == 2
+                                ? Center(
+                                    child: Text(
+                                      'No saved drafts yet',
+                                      style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
+                                    ),
+                                  )
+                                : _EmptyState(onTap: () => _openScheduleModal()),
+                          )
+                        : Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              padding: EdgeInsets.zero,
+                              itemCount: displayedList.length,
+                              itemBuilder: (context, index) {
+                                final item = displayedList[index];
+                                final isDraftTab = _selectedTab == 2;
+                                return _EmailCard(
+                                  item: item,
+                                  index: index,
+                                  nowNotifier: isDraftTab ? null : _nowNotifier,
+                                  onTap: () => isDraftTab
+                                      ? _openScheduleModal(existingEmail: item, isDraft: true)
+                                      : _showEmailDetails(item),
+                                  onEdit: () => _openScheduleModal(existingEmail: item, isDraft: isDraftTab),
+                                  onResend: () => _openResendModal(item),
+                                  onDelete: () => isDraftTab ? _deleteDraft(item) : _deleteEmail(item),
+                                  onStop: () => _stopEmail(item),
+                                  onResume: () => _resumeEmail(item),
+                                );
+                              },
+                            ),
+                          ),
+              ),
+            ),
+          ),
         ],
       ),
+    ),
     ),
     );
   }
@@ -1137,7 +1197,13 @@ class _DashboardScreenState extends State<DashboardScreen>
     final selected = _selectedTab == index;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _selectedTab = index),
+        onTap: () {
+          if (_selectedTab == index) return;
+          setState(() {
+            _tabSlideDir = index > _selectedTab ? 1 : -1;
+            _selectedTab = index;
+          });
+        },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
@@ -1444,11 +1510,17 @@ class _EmailCard extends StatelessWidget {
                             )),
                           ]),
                           const SizedBox(height: 2),
-                          Text(
-                            item.status == 'Success' && item.completedAt != null
-                                ? 'Start: ${item.scheduledTime}  •  End: ${DateHelpers.formatShortDateTime(item.completedAt!, referenceDate: DateHelpers.parseDmy(item.scheduledDate))}'
-                                : item.scheduledTime,
-                            style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              item.status == 'Success' && item.completedAt != null
+                                  ? 'Start: ${item.scheduledTime}  •  End: ${DateHelpers.formatShortDateTime(item.completedAt!, referenceDate: DateHelpers.parseDmy(item.scheduledDate))}'
+                                  : item.scheduledTime,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid),
+                            ),
                           ),
                           if (total > 1) ...[
                             const SizedBox(height: 3),
@@ -2545,18 +2617,6 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                     highlighted: true,
                                     onTap: () => setState(() => _activePanel = 'recipients'),
                                   ),
-                                  const SizedBox(height: 14),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: OutlinedButton(
-                                      onPressed: () => Navigator.pop(context),
-                                      style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(vertical: 12),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                      ),
-                                      child: const Text('Close'),
-                                    ),
-                                  ),
                                 ],
                               ),
                             ),
@@ -2711,6 +2771,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
   List<TemplateItem> _savedSubjects = [];
   List<TemplateItem> _savedBodies = [];
   bool _useSavedFormat = false;
+  bool _previewBody = false;
   TemplateItem? _selectedSubject;
   TemplateItem? _selectedBody;
 
@@ -3195,10 +3256,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       }
       await BackendService.createCampaign(newEmail);
       _savedOrSubmitted = true;
-      if (widget.isDraft && widget.editEmail != null) {
-        await StorageService.deleteDraft(widget.editEmail!.id);
-        widget.onDraftChanged?.call();
-      }
+      await _clearSubmittedDrafts(newEmail.scheduleName ?? '');
       if (mounted) Navigator.pop(context);
     } catch (e) {
       _showMsg('date', 'Backend error: $e');
@@ -3306,6 +3364,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
                 Navigator.pop(ctx);
                 final queued = newPdf.copyWith(queuedAfter: conflictingPdf.id, scheduledDate: queueDateStr);
                 await BackendService.createCampaign(queued);
+                _savedOrSubmitted = true;
+                await _clearSubmittedDrafts(queued.scheduleName ?? '');
                 if (mounted) Navigator.pop(context);
               },
             ),
@@ -3319,6 +3379,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
               onTap: () async {
                 Navigator.pop(ctx);
                 await _saveMergedSchedule(newPdf, conflictingPdf, allocA, allocB);
+                _savedOrSubmitted = true;
+                await _clearSubmittedDrafts(newPdf.scheduleName ?? '');
                 if (mounted) Navigator.pop(context);
               },
             ),
@@ -3381,10 +3443,35 @@ class _ScheduleModalState extends State<_ScheduleModal>
     await BackendService.createCampaign(merged);
   }
 
+  Future<void> _clearSubmittedDrafts(String scheduleName) async {
+    final idsToDelete = <String>{_draftId};
+    if (widget.isDraft && widget.editEmail != null) {
+      idsToDelete.add(widget.editEmail!.id);
+    }
+    final normalized = scheduleName.trim().toLowerCase();
+    if (normalized.isNotEmpty) {
+      for (final d in widget.existingDrafts) {
+        if ((d.scheduleName?.trim().toLowerCase() ?? '') == normalized) {
+          idsToDelete.add(d.id);
+        }
+      }
+    }
+    for (final id in idsToDelete) {
+      await StorageService.deleteDraft(id);
+    }
+    widget.onDraftChanged?.call();
+  }
+
   Future<void> _autoSaveDraftIfNeeded() async {
+    if (_savedOrSubmitted) return;
     if (widget.editEmail != null && !widget.isDraft) return;
     final sender = _senderController.text.trim();
     final name = _scheduleNameController.text.trim();
+    if (name.isNotEmpty &&
+        !widget.isDraft &&
+        widget.existingScheduleNames.contains(name.toLowerCase())) {
+      return;
+    }
     final subject = _useSavedFormat
         ? (_selectedSubject?.content ?? '')
         : _subjectController.text;
@@ -4433,17 +4520,39 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       ),
                     ),
                     _buildFieldMsg(_subjectMsg, _isSubjectErr),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _bodyController,
-                      minLines: 8,
-                      maxLines: 15,
-                      decoration: const InputDecoration(
-                        hintText: 'Write your HTML email body here... (e.g. <b>Hello</b>)',
-                        alignLabelWithHint: true,
-                        contentPadding: EdgeInsets.all(16),
-                      ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Email Body (HTML)',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textSecondary(context),
+                          ),
+                        ),
+                        CodePreviewToggle(
+                          showPreview: _previewBody,
+                          onChanged: (v) => setState(() => _previewBody = v),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 8),
+                    if (_previewBody)
+                      HtmlPreviewBox(htmlContent: _bodyController.text, minHeight: 190)
+                    else
+                      TextField(
+                        controller: _bodyController,
+                        minLines: 8,
+                        maxLines: 15,
+                        decoration: const InputDecoration(
+                          hintText: 'Write your HTML email body here... (e.g. <b>Hello</b>)',
+                          alignLabelWithHint: true,
+                          contentPadding: EdgeInsets.all(16),
+                        ),
+                      ),
                     _buildFieldMsg(_bodyMsg, _isBodyErr),
                   ] else ...[
                     _AnimatedDropdownPicker(
