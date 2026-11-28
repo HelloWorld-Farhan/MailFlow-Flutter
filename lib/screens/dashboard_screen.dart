@@ -217,6 +217,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (await Permission.notification.isDenied) {
       await Permission.notification.request();
     }
+    if (await Permission.scheduleExactAlarm.isDenied) {
+      await Permission.scheduleExactAlarm.request();
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('battery_opt_prompted') != true &&
+        await Permission.ignoreBatteryOptimizations.isDenied) {
+      await prefs.setBool('battery_opt_prompted', true);
+      await Permission.ignoreBatteryOptimizations.request();
+    }
   }
 
   @override
@@ -472,6 +481,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           });
                         }
                         try {
+                          await BackgroundSyncService.cancelCampaignWake(email.id);
                           await BackendService.deleteCampaign(email.id);
                         } catch (_) {}
                         if (ctx.mounted) Navigator.pop(ctx, true);
@@ -501,6 +511,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       });
     }
     try {
+      await BackgroundSyncService.cancelCampaignWake(email.id);
       await BackendService.pauseCampaign(email.id);
       await _loadHistory();
     } finally {

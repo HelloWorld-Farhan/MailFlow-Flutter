@@ -108,7 +108,8 @@ class BackgroundSyncService {
     } catch (_) {}
   }
 
-  /// Registers a one-off background wakeup ~60s before a scheduled campaign starts.
+  /// Registers a one-off background wakeup ~60s before a scheduled campaign starts
+  /// plus exact OS-level AlarmManager notifications so alerts fire even when closed.
   static Future<void> scheduleCampaignWake(ScheduledEmail email) async {
     if (!_isAndroid || email.status != 'Scheduled') return;
     final startDt = BackendService.parseScheduleDateTime(
@@ -116,6 +117,7 @@ class BackgroundSyncService {
       email.scheduledTime,
     );
     if (startDt == null) return;
+    await NotificationService.scheduleExactCampaignAlarms(email, startDt);
     final rawSec = (startDt.difference(DateTime.now()) - const Duration(seconds: 60)).inSeconds;
     if (rawSec > 7 * 86400) return;
     final delay = Duration(seconds: rawSec < 1 ? 1 : rawSec);
@@ -127,6 +129,14 @@ class BackgroundSyncService {
         existingWorkPolicy: ExistingWorkPolicy.replace,
         constraints: Constraints(networkType: NetworkType.connected),
       );
+    } catch (_) {}
+  }
+
+  static Future<void> cancelCampaignWake(String campaignId) async {
+    if (!_isAndroid) return;
+    await NotificationService.cancelExactCampaignAlarms(campaignId);
+    try {
+      await Workmanager().cancelByUniqueName('campaign_wake_$campaignId');
     } catch (_) {}
   }
 }

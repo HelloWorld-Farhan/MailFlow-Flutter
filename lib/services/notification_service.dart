@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 import '../models/scheduled_email.dart';
 import '../theme/app_theme.dart';
 
@@ -147,6 +149,8 @@ class NotificationService {
   static bool get _isSupported => _isAndroid || _isWindows || _isApple;
 
   static int _campaignNotifId(String campaignId) => 2000 + (campaignId.hashCode.abs() % 50000);
+  static int _preStartAlarmId(String campaignId) => 300000 + (campaignId.hashCode.abs() % 50000);
+  static int _startAlarmId(String campaignId) => 400000 + (campaignId.hashCode.abs() % 50000);
   static const int _parallelSummaryId = 1998;
   static const String updatePayload = 'app_update';
 
@@ -160,6 +164,7 @@ class NotificationService {
 
   static Future<void> initialize() async {
     if (_isInitialized || !_isSupported) return;
+    tz_data.initializeTimeZones();
 
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
     const darwinSettings = DarwinInitializationSettings(
@@ -304,6 +309,70 @@ class NotificationService {
       notificationDetails: details,
       payload: email.id,
     );
+  }
+
+  /// Schedules exact OS-level AlarmManager notifications (60s before start & at start)
+  /// so alerts fire on time even when the app is completely closed or in Doze mode.
+  static Future<void> scheduleExactCampaignAlarms(
+    ScheduledEmail email,
+    DateTime startDt,
+  ) async {
+    if (!_isAndroid || email.status != 'Scheduled') return;
+    await initialize();
+    final now = DateTime.now();
+    final name = _labelFor(email);
+    final total = email.recipients.length;
+    final preStartAt = startDt.subtract(const Duration(seconds: 60));
+
+    final startDetails = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'mailflow_sending_start',
+        'Mail Sending Started',
+        channelDescription: 'Plays system sound when automated email sending begins',
+        importance: Importance.max,
+        priority: Priority.high,
+        playSound: true,
+        enableVibration: true,
+        color: _notifAccentColor,
+      ),
+    );
+
+    if (preStartAt.isAfter(now.add(const Duration(seconds: 5)))) {
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          id: _preStartAlarmId(email.id),
+          title: 'Starting Soon: $name (60s)',
+          body: 'Starts in 60s • $total recipient${total == 1 ? '' : 's'}',
+          scheduledDate: tz.TZDateTime.from(preStartAt.toUtc(), tz.UTC),
+          notificationDetails: startDetails,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          payload: email.id,
+        );
+      } catch (_) {}
+    }
+
+    if (startDt.isAfter(now.add(const Duration(seconds: 5)))) {
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          id: _startAlarmId(email.id),
+          title: 'Sending Started: $name',
+          body: 'Sending to $total recipient${total == 1 ? '' : 's'} • ${email.senderEmail}',
+          scheduledDate: tz.TZDateTime.from(startDt.toUtc(), tz.UTC),
+          notificationDetails: startDetails,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          payload: email.id,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Cancels exact scheduled alarms for a campaign when paused, deleted, or completed.
+  static Future<void> cancelExactCampaignAlarms(String campaignId) async {
+    if (!_isAndroid) return;
+    try {
+      await _notificationsPlugin.cancel(id: _preStartAlarmId(campaignId));
+      await _notificationsPlugin.cancel(id: _startAlarmId(campaignId));
+    } catch (_) {}
   }
 
   /// Fires immediately when a campaign starts sending, with system notification sound.
