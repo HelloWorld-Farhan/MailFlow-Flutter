@@ -63,6 +63,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   bool _updateDialogOpen = false;
   DateTime? _lastUpdateCheckAt;
   Timer? _updateCheckTimer;
+  Timer? _midnightResetTimer;
   String? _lastNotifiedVersion;
   String? _lastPopupShownVersion;
   UpdateCheckResult? _latestUpdateResult;
@@ -89,6 +90,19 @@ class _DashboardScreenState extends State<DashboardScreen>
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) => _onSecondTick());
     _updateCheckTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       _initVersionAndCheckUpdate();
+    });
+    _scheduleMidnightReset();
+  }
+
+  void _scheduleMidnightReset() {
+    final now = DateTime.now();
+    final midnight = DateTime(now.year, now.month, now.day + 1, 0, 0, 1);
+    _midnightResetTimer?.cancel();
+    _midnightResetTimer = Timer(midnight.difference(now), () {
+      if (mounted) {
+        _loadHistory();
+        _scheduleMidnightReset();
+      }
     });
   }
 
@@ -236,6 +250,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _refreshTimer?.cancel();
     _countdownTimer?.cancel();
     _updateCheckTimer?.cancel();
+    _midnightResetTimer?.cancel();
     _alertDismissTimer?.cancel();
     _historyNotifier.dispose();
     _nowNotifier.dispose();

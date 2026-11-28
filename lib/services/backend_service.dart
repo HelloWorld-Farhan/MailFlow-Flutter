@@ -208,25 +208,41 @@ class BackendService {
   /// Fetches this device's campaigns + nested recipient job statuses from Supabase REST.
   static Future<List<ScheduledEmail>> fetchCampaigns() async {
     final deviceId = await StorageService.getDeviceId();
-    final uri = Uri.parse(
-      '${AppConfig.supabaseUrl}/rest/v1/campaigns'
-      '?select=id,schedule_name,sender_email,type,subject,body,daily_limit,delay_minutes,'
-      'total_count,sent_count,failed_count,status,force_weekend,queued_after,'
-      'pdf_name,scheduled_date,scheduled_time,merge_meta,created_at,'
-      'email_jobs(recipient_email,status,error_message,send_at,sent_at)'
+    const baseSelect =
+        '?select=id,schedule_name,sender_email,type,subject,body,daily_limit,delay_minutes,'
+        'total_count,sent_count,failed_count,status,force_weekend,queued_after,'
+        'pdf_name,scheduled_date,scheduled_time,merge_meta,created_at,'
+        'email_jobs(recipient_email,status,error_message,send_at,sent_at)';
+
+    final filteredUri = Uri.parse(
+      '${AppConfig.supabaseUrl}/rest/v1/campaigns$baseSelect'
       '&device_id=eq.${Uri.encodeComponent(deviceId)}'
       '&email_jobs.order=send_at.asc'
       '&order=created_at.desc',
     );
-    final res = await _client.get(uri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15));
+    var res = await _client.get(filteredUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15));
+    var usedFallback = false;
+    if (res.statusCode == 400 && res.body.contains('device_id')) {
+      usedFallback = true;
+      final fallbackUri = Uri.parse(
+        '${AppConfig.supabaseUrl}/rest/v1/campaigns$baseSelect'
+        '&email_jobs.order=send_at.asc'
+        '&order=created_at.desc',
+      );
+      res = await _client.get(fallbackUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15));
+    }
     if (res.statusCode != 200) {
       throw Exception('Failed to load campaigns (${res.statusCode}): ${res.body}');
     }
-    final rows = jsonDecode(res.body) as List<dynamic>;
+    final rows = (jsonDecode(res.body) as List<dynamic>).where((row) {
+      if (!usedFallback) return true;
+      final meta = (row as Map<String, dynamic>)['merge_meta'];
+      return meta is Map && meta['deviceId']?.toString() == deviceId;
+    });
     return rows.map((row) => _mapCampaignRow(row as Map<String, dynamic>)).toList();
   }
 
-  /// Fetches today's (UTC) per-sender sent counts for senders authenticated on this device.
+  /// Fetches today's (since local 12:00 AM) per-sender sent counts for senders on this device.
   static Future<Map<String, int>> fetchDailyLimits() async {
     final localSenders = (await StorageService.getSenderEmails())
         .map((e) => e.trim().toLowerCase())
@@ -235,24 +251,29 @@ class BackendService {
         .toList();
     if (localSenders.isEmpty) return {};
 
-    final nowUtc = DateTime.now().toUtc();
-    final ymd =
-        '${nowUtc.year}-${nowUtc.month.toString().padLeft(2, '0')}-${nowUtc.day.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    final localMidnightUtcIso =
+        DateTime(now.year, now.month, now.day).toUtc().toIso8601String();
     final inFilter = localSenders.map((s) => '"${s.replaceAll('"', '')}"').join(',');
     final uri = Uri.parse(
-      '${AppConfig.supabaseUrl}/rest/v1/daily_usage?select=sender_email,sent_count&usage_date=eq.$ymd&sender_email=in.(${Uri.encodeComponent(inFilter)})',
+      '${AppConfig.supabaseUrl}/rest/v1/email_jobs'
+      '?select=sender_email'
+      '&status=eq.sent'
+      '&sent_at=gte.${Uri.encodeComponent(localMidnightUtcIso)}'
+      '&sender_email=in.(${Uri.encodeComponent(inFilter)})',
     );
     final res = await _client.get(uri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {
       throw Exception('Failed to load daily usage (${res.statusCode}): ${res.body}');
     }
     final rows = jsonDecode(res.body) as List<dynamic>;
-    final result = <String, int>{};
+    final result = <String, int>{for (final s in localSenders) s: 0};
     for (final item in rows) {
       final map = item as Map<String, dynamic>;
-      final sender = (map['sender_email'] ?? '').toString();
-      final count = (map['sent_count'] as num?)?.toInt() ?? 0;
-      if (sender.isNotEmpty) result[sender] = count;
+      final sender = (map['sender_email'] ?? '').toString().trim().toLowerCase();
+      if (sender.isNotEmpty) {
+        result[sender] = (result[sender] ?? 0) + 1;
+      }
     }
     return result;
   }
