@@ -303,7 +303,7 @@ class NotificationService {
     );
 
     await _notificationsPlugin.show(
-      id: _campaignNotifId(email.id),
+      id: _parallelSummaryId,
       title: 'Starting Soon: $name (${secondsLeft}s)',
       body: 'Starts in ${secondsLeft}s • $total recipient${total == 1 ? '' : 's'}',
       notificationDetails: details,
@@ -408,8 +408,9 @@ class NotificationService {
       ),
     );
 
+    await cancelExactCampaignAlarms(email.id);
     await _notificationsPlugin.show(
-      id: _campaignNotifId(email.id),
+      id: _parallelSummaryId,
       title: 'Sending Started: $name',
       body: 'Dispatching $total recipient${total == 1 ? '' : 's'}$parallelNote',
       notificationDetails: details,
@@ -522,8 +523,9 @@ class NotificationService {
       ),
     );
 
+    await cancelExactCampaignAlarms(email.id);
     await _notificationsPlugin.show(
-      id: _campaignNotifId(email.id),
+      id: parallelRemaining > 0 ? _campaignNotifId(email.id) : _parallelSummaryId,
       title: failed ? 'Failed: $name' : 'Done: $name',
       body: failed
           ? '${email.status}$stillRunning'

@@ -620,6 +620,11 @@ class _DashboardScreenState extends State<DashboardScreen>
             flexibleSpace: buildGlassAppBarBackground(),
             elevation: 0,
             surfaceTintColor: Colors.transparent,
+            systemOverlayStyle: SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: AppTheme.isDark(context) ? Brightness.light : Brightness.dark,
+              statusBarBrightness: AppTheme.isDark(context) ? Brightness.dark : Brightness.light,
+            ),
             title: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2318,9 +2323,14 @@ class _DetailsDialogState extends State<_DetailsDialog> {
             ),
           ),
           elevation: 8,
-          child: SizedBox(
-            width: 420,
-            height: popupHeight,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            constraints: BoxConstraints(
+              maxWidth: 420,
+              maxHeight: popupHeight,
+            ),
+            height: _activePanel != null ? popupHeight : null,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),
               child: AnimatedSwitcher(
@@ -2433,35 +2443,13 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                           )
                         : Padding(
                             key: const ValueKey('summary'),
-                            padding: const EdgeInsets.all(20),
+                            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
                             child: SingleChildScrollView(
                               physics: const BouncingScrollPhysics(),
                               child: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (widget.nowNotifier != null)
-                                    _CountdownBanner(item: email, nowNotifier: widget.nowNotifier!),
-                                  if (isActive && total > 0) ...[
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        const Text('Live Sending Progress', style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primaryBlue)),
-                                        Text('$sent / $total (${(progress * 100).toStringAsFixed(0)}%)', style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryBlue)),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: LinearProgressIndicator(
-                                        value: progress > 0 ? progress : null,
-                                        backgroundColor: AppTheme.primaryBlue.withValues(alpha: 0.14),
-                                        valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.primaryBlue),
-                                        minHeight: 6,
-                                      ),
-                                    ),
-                                  ],
-                                  if (isRunningOrStarting) const SizedBox(height: 12),
                                   Row(
                                     children: [
                                       Expanded(
@@ -2495,7 +2483,31 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                       IconButton(icon: const Icon(Icons.close, color: AppTheme.textMid), onPressed: () => Navigator.pop(context)),
                                     ],
                                   ),
-                                  const SizedBox(height: 14),
+                                  if (widget.nowNotifier != null) ...[
+                                    const SizedBox(height: 10),
+                                    _CountdownBanner(item: email, nowNotifier: widget.nowNotifier!),
+                                  ],
+                                  if (isActive && total > 0) ...[
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        const Text('Live Sending Progress', style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.primaryBlue)),
+                                        Text('$sent / $total (${(progress * 100).toStringAsFixed(0)}%)', style: const TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.primaryBlue)),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: LinearProgressIndicator(
+                                        value: progress > 0 ? progress : null,
+                                        backgroundColor: AppTheme.primaryBlue.withValues(alpha: 0.14),
+                                        valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.primaryBlue),
+                                        minHeight: 6,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 12),
                                   _infoRow(Icons.account_circle_outlined, 'Sender', email.senderEmail),
                                   if (!isRunningOrStarting) ...[
                                     if (email.createdAt != null) _infoRow(Icons.add_task_rounded, 'Created On', email.createdAt!),
@@ -2524,6 +2536,18 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                     label: 'Recipients (${email.recipients.length})',
                                     highlighted: true,
                                     onTap: () => setState(() => _activePanel = 'recipients'),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: OutlinedButton(
+                                      onPressed: () => Navigator.pop(context),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(vertical: 12),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      ),
+                                      child: const Text('Close'),
+                                    ),
                                   ),
                                 ],
                               ),

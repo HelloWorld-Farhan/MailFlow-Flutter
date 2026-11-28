@@ -39,16 +39,21 @@ class MailFlowApp extends StatelessWidget {
           themeAnimationCurve: Curves.easeInOutCubic,
           builder: (context, child) {
             final isDark = Theme.of(context).brightness == Brightness.dark;
-            SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
+            final overlay = SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
               statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+              statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
               systemNavigationBarColor: isDark ? AppTheme.darkBg : AppTheme.bgWhite,
               systemNavigationBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
-            ));
-            return ThemeBlurOverlay(
-              key: const Key('theme_blur_overlay'),
-              isDark: isDark,
-              child: child ?? const SizedBox.shrink(),
+            );
+            SystemChrome.setSystemUIOverlayStyle(overlay);
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlay,
+              child: ThemeBlurOverlay(
+                key: const Key('theme_blur_overlay'),
+                isDark: isDark,
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
           home: const SplashScreen(),
