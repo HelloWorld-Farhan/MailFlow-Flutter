@@ -2596,8 +2596,15 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                       _infoRow(Icons.check_circle_outline_rounded, 'Completed', '${DateHelpers.formatDmy(email.completedAt!)} • ${DateHelpers.formatTime(email.completedAt!, withSeconds: true)}'),
                                     ] else
                                       _infoRow(Icons.access_time_rounded, 'Time', email.scheduledTime),
-                                    if (email.type == 'PDF' || email.isMerged)
+                                    if (email.type == 'PDF' || email.isMerged) ...[
+                                      if (email.pdfName != null && email.pdfName!.trim().isNotEmpty)
+                                        _infoRow(
+                                          Icons.picture_as_pdf_rounded,
+                                          'PDF File',
+                                          email.pdfName!.split(RegExp(r'[\\/]')).last,
+                                        ),
                                       _infoRow(Icons.speed_rounded, 'Daily Limit', '${email.dailyLimit > 0 ? email.dailyLimit : 40} emails / day'),
+                                    ],
                                   ],
                                   if (email.type == 'Multiple' || email.type == 'PDF' || email.isMerged)
                                     _infoRow(Icons.timer_outlined, 'Delay', '${email.delayMinutes} min between emails'),
@@ -2911,16 +2918,33 @@ class _ScheduleModalState extends State<_ScheduleModal>
       }
       return;
     }
-    _senderLookupDebounce = Timer(const Duration(milliseconds: 300), () async {
-      int sentCount = 0;
+    _senderLookupDebounce = Timer(const Duration(milliseconds: 250), () async {
+      int sentToday = 0;
+      Map<String, int> reservedByDate = {};
       try {
-        final limits = await BackendService.fetchDailyLimits();
-        sentCount = limits[email] ?? 0;
+        final (limits, campaigns) = await (
+          BackendService.fetchDailyLimits(),
+          BackendService.fetchCampaigns().catchError((_) => <ScheduledEmail>[]),
+        ).wait;
+        sentToday = limits[email] ?? 0;
+        reservedByDate = BackendService.computeSenderReservedByDate(
+          campaigns,
+          email,
+          excludeCampaignId: widget.editEmail?.id,
+        );
       } catch (_) {}
+      final todayDmy = DateHelpers.todayDmy();
+      final selectedDate = _dateController.text.trim().isEmpty
+          ? todayDmy
+          : _dateController.text.trim();
+      final reservedOnSelected = reservedByDate[selectedDate] ?? 0;
+      final usedOnSelected = selectedDate == todayDmy
+          ? (sentToday > reservedOnSelected ? sentToday : reservedOnSelected)
+          : reservedOnSelected;
       if (mounted) {
         setState(() {
-          _currentSenderUsage = sentCount;
-          _dateQuotaFull = sentCount >= 50;
+          _currentSenderUsage = usedOnSelected;
+          _dateQuotaFull = usedOnSelected >= 50;
         });
       }
     });
@@ -3150,11 +3174,17 @@ class _ScheduleModalState extends State<_ScheduleModal>
     if (!_isValidEmail(sender) || !_isAuthenticated) { _showMsg('sender', 'Authenticate a valid sender email first.'); return; }
     if (!DateHelpers.isFutureDmyTime(_dateController.text, _timeController.text, _isAm)) { _showMsg('date', 'Enter a valid future date and time.'); return; }
 
-    // Prevent using an exhausted sender (50/50) for Today; auto-transfer to Tomorrow
-    if (_currentSenderUsage >= 50 && _dateController.text.trim() == DateHelpers.todayDmy()) {
-      final tmr = DateTime.now().add(const Duration(days: 1));
-      _dateController.text = DateHelpers.formatDmy(tmr);
-      _showMsg('date', 'Daily 50/50 limit reached today — date moved to Tomorrow. Tap Save to confirm.');
+    final selectedDate = _dateController.text.trim().isEmpty
+        ? DateHelpers.todayDmy()
+        : _dateController.text.trim();
+    if (_currentSenderUsage >= 50) {
+      if (selectedDate == DateHelpers.todayDmy()) {
+        final tmr = DateTime.now().add(const Duration(days: 1));
+        _dateController.text = DateHelpers.formatDmy(tmr);
+        _showMsg('date', 'Daily 50/50 limit reached today — date moved to Tomorrow. Tap Save to confirm.');
+      } else {
+        _showMsg('date', 'Daily 50/50 quota already full for $sender on $selectedDate. Choose another date or sender.');
+      }
       return;
     }
 
@@ -3173,6 +3203,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
       }
       recipients = recipients.toSet().toList();
       if (recipients.isEmpty) { _showMsg('recipient', 'Add at least one recipient.'); return; }
+      final remainingForDate = (50 - _currentSenderUsage).clamp(0, 50);
+      if (recipients.length > remainingForDate) {
+        _showMsg('recipient', 'Only $remainingForDate of 50 slots remaining for $sender on $selectedDate.');
+        return;
+      }
     }
     
     if (_scheduleNameController.text.trim().isNotEmpty && _isScheduleNameDuplicate) {
@@ -3960,20 +3995,28 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               ),
                               const SizedBox(width: 6),
                               Expanded(
-                                child: Text(
-                                  _dateQuotaFull
-                                      ? 'Daily Quota FULL'
-                                      : 'Sent Today: $_currentSenderUsage / 50',
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: _dateQuotaFull
-                                        ? AppTheme.errorRed
-                                        : (_currentSenderUsage >= 30
-                                            ? AppTheme.warningAmber
-                                            : AppTheme.successGreen),
-                                  ),
+                                child: Builder(
+                                  builder: (_) {
+                                    final selDate = _dateController.text.trim().isEmpty
+                                        ? DateHelpers.todayDmy()
+                                        : _dateController.text.trim();
+                                    final dateLabel = selDate == DateHelpers.todayDmy() ? 'Today' : selDate;
+                                    return Text(
+                                      _dateQuotaFull
+                                          ? 'Quota FULL on $dateLabel (50 / 50)'
+                                          : '$dateLabel: $_currentSenderUsage / 50 used',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: _dateQuotaFull
+                                            ? AppTheme.errorRed
+                                            : (_currentSenderUsage >= 30
+                                                ? AppTheme.warningAmber
+                                                : AppTheme.successGreen),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
                             ],
@@ -3981,7 +4024,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                           if (_dateQuotaFull) ...[
                             const SizedBox(height: 6),
                             const Text(
-                              'This sender has already sent 50 emails today. Please use a different sender email.',
+                              'This sender already has 50 emails sent or scheduled on this date. Pick another date or sender.',
                               style: TextStyle(
                                 fontFamily: 'Inter',
                                 fontSize: 11,
@@ -3989,17 +4032,26 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
-                          ] else if (_currentSenderUsage > 0) ...[
+                          ] else ...[
                             const SizedBox(height: 4),
-                            Text(
-                              '${50 - _currentSenderUsage} emails remaining for today.',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                color: _currentSenderUsage >= 30
-                                    ? AppTheme.warningAmber
-                                    : AppTheme.successGreen,
-                              ),
+                            Builder(
+                              builder: (_) {
+                                final selDate = _dateController.text.trim().isEmpty
+                                    ? DateHelpers.todayDmy()
+                                    : _dateController.text.trim();
+                                final rem = (50 - _currentSenderUsage).clamp(0, 50);
+                                final dateWord = selDate == DateHelpers.todayDmy() ? 'today' : selDate;
+                                return Text(
+                                  '$rem emails remaining for $dateWord.',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 11,
+                                    color: _currentSenderUsage >= 30
+                                        ? AppTheme.warningAmber
+                                        : AppTheme.successGreen,
+                                  ),
+                                );
+                              },
                             ),
                           ],
                         ],
@@ -5129,6 +5181,7 @@ class _AnimatedDropdownPicker extends StatelessWidget {
   });
 
   void _showPicker(BuildContext context) {
+    FocusManager.instance.primaryFocus?.unfocus();
     showBlurredDialog(
       context: context,
       builder: (ctx) {
@@ -5202,6 +5255,7 @@ class _AnimatedDropdownPicker extends StatelessWidget {
                             final isSelected = selected == item;
                             return ListTile(
                               onTap: () {
+                                FocusManager.instance.primaryFocus?.unfocus();
                                 onSelected(item);
                                 Navigator.pop(ctx);
                               },
@@ -5242,7 +5296,12 @@ class _AnimatedDropdownPicker extends StatelessWidget {
           ),
         ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms);
       },
-    );
+    ).then((_) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      });
+    });
   }
 
   @override

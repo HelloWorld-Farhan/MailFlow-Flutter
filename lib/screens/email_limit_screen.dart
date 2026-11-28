@@ -79,7 +79,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
       final live = results[0] as Map<String, int>;
       final savedSenders = results[1] as List<String>;
-      final campaigns = results[2] as List<dynamic>;
+      final campaigns = results[2] as List<ScheduledEmail>;
       final savedHistory = results[3] as Map<String, Map<String, int>>;
 
       final merged = <String, int>{};
@@ -88,7 +88,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
         if (key.isNotEmpty) merged.putIfAbsent(key, () => 0);
       }
       for (final c in campaigns) {
-        final key = (c.senderEmail as String).trim().toLowerCase();
+        final key = c.senderEmail.trim().toLowerCase();
         if (key.isNotEmpty) merged.putIfAbsent(key, () => 0);
       }
       for (final e in live.entries) {
@@ -96,9 +96,24 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
         if (key.isNotEmpty) merged[key] = e.value;
       }
 
+      final upcomingReserved = BackendService.computeUpcomingReservedByDate(campaigns);
       final todayKey = DateHelpers.todayDmy();
+      // Include today's pending/sending jobs alongside sent count so today's remaining quota is exact.
+      final todayReserved = upcomingReserved[todayKey] ?? const {};
+      for (final e in todayReserved.entries) {
+        merged[e.key] = (merged[e.key] ?? 0) + e.value;
+      }
+
       await StorageService.saveDailyLimitsSnapshot(todayKey, merged);
       savedHistory[todayKey] = merged;
+      for (final entry in upcomingReserved.entries) {
+        if (entry.key == todayKey) continue;
+        final dayMap = <String, int>{for (final k in merged.keys) k: 0};
+        for (final se in entry.value.entries) {
+          dayMap[se.key] = se.value;
+        }
+        savedHistory[entry.key] = dayMap;
+      }
 
       if (mounted) {
         setState(() {

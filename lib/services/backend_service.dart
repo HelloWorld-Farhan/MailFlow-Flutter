@@ -278,6 +278,59 @@ class BackendService {
     return result;
   }
 
+  /// Computes total used/reserved emails per `dd/MM/yyyy` for [senderEmail] across
+  /// active/completed campaigns (`sent`, `inProcess`, `pending` jobs).
+  static Map<String, int> computeSenderReservedByDate(
+    List<ScheduledEmail> campaigns,
+    String senderEmail, {
+    String? excludeCampaignId,
+  }) {
+    final target = senderEmail.trim().toLowerCase();
+    final counts = <String, int>{};
+    if (target.isEmpty) return counts;
+    for (final c in campaigns) {
+      if (excludeCampaignId != null && c.id == excludeCampaignId) continue;
+      if (c.senderEmail.trim().toLowerCase() != target) continue;
+      if (c.status == 'Paused') continue;
+      for (final r in c.recipients) {
+        final st = c.recipientStatuses[r] ?? '';
+        if (st.startsWith('failed')) continue;
+        final dt = c.recipientSendTimes[r];
+        final dmy = dt != null ? DateHelpers.formatDmy(dt) : c.scheduledDate;
+        if (dmy.isNotEmpty) {
+          counts[dmy] = (counts[dmy] ?? 0) + 1;
+        }
+      }
+    }
+    return counts;
+  }
+
+  /// Computes `dd/MM/yyyy -> { senderEmail: count }` for all upcoming/scheduled jobs.
+  static Map<String, Map<String, int>> computeUpcomingReservedByDate(
+    List<ScheduledEmail> campaigns,
+  ) {
+    final today = DateHelpers.parseDmy(DateHelpers.todayDmy());
+    final out = <String, Map<String, int>>{};
+    for (final c in campaigns) {
+      if (c.status == 'Paused' || c.status == 'Success') continue;
+      final sender = c.senderEmail.trim().toLowerCase();
+      if (sender.isEmpty) continue;
+      for (final r in c.recipients) {
+        final st = c.recipientStatuses[r] ?? '';
+        if (st == 'sent' || st.startsWith('failed')) continue;
+        final dt = c.recipientSendTimes[r];
+        final dmy = dt != null ? DateHelpers.formatDmy(dt) : c.scheduledDate;
+        final parsed = DateHelpers.parseDmy(dmy);
+        if (dmy.isEmpty || (today != null && parsed != null && parsed.isBefore(today))) {
+          continue;
+        }
+        final dayMap = out.putIfAbsent(dmy, () => <String, int>{});
+        dayMap[sender] = (dayMap[sender] ?? 0) + 1;
+      }
+    }
+    return out;
+  }
+
   static ScheduledEmail _mapCampaignRow(Map<String, dynamic> row) {
     final rawType = (row['type'] ?? 'Single').toString();
     final isMerged = rawType == 'Merged';

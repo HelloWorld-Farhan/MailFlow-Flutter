@@ -429,4 +429,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(preview, isTrue);
   });
+
+  test('BackendService.computeSenderReservedByDate counts per-day reserved & sent slots accurately', () {
+    final c1 = ScheduledEmail(
+      id: 'c1',
+      senderEmail: 'sender@gmail.com',
+      type: 'Multiple',
+      recipients: ['a@test.com', 'b@test.com'],
+      subject: 'Today batch',
+      body: '<p>Hi</p>',
+      scheduledDate: '06/08/2026',
+      scheduledTime: '10:00 AM',
+      status: 'Scheduled',
+      recipientStatuses: {'a@test.com': 'pending', 'b@test.com': 'sent'},
+      recipientSendTimes: {
+        'a@test.com': DateTime(2026, 8, 6, 10, 0),
+        'b@test.com': DateTime(2026, 8, 6, 10, 2),
+      },
+    );
+    final c2 = ScheduledEmail(
+      id: 'c2',
+      senderEmail: 'sender@gmail.com',
+      type: 'Multiple',
+      recipients: ['c@test.com'],
+      subject: 'Failed ignored',
+      body: '<p>Hi</p>',
+      scheduledDate: '06/08/2026',
+      scheduledTime: '11:00 AM',
+      status: 'Running',
+      recipientStatuses: {'c@test.com': 'failed'},
+      recipientSendTimes: {'c@test.com': DateTime(2026, 8, 6, 11, 0)},
+    );
+
+    final reserved = BackendService.computeSenderReservedByDate([c1, c2], 'sender@gmail.com');
+    expect(reserved['06/08/2026'], 2);
+  });
 }
