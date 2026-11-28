@@ -1,19 +1,28 @@
 import 'dart:math' show min;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
 import 'glass_widgets.dart';
 
-/// Launches external HTTP/HTTPS/mailto links tapped inside an HTML preview.
+/// Opens HTTP/HTTPS links in an in-app browser tab (avoids Drive account-picker loops)
+/// and falls back to external application for mailto/other schemes.
 Future<bool> launchPreviewUrl(String url) async {
   final uri = Uri.tryParse(url.trim());
   if (uri == null) return false;
+  if (uri.scheme == 'http' || uri.scheme == 'https') {
+    try {
+      final ok = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+      if (ok) return true;
+    } catch (_) {}
+  }
   return launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
-/// Renders an email HTML snippet with clickable links inside a scrollable container.
+/// Renders an email HTML snippet on a clean white email canvas with clickable links
+/// and preserved inline CTA button styling.
 class HtmlPreviewBox extends StatelessWidget {
   final String htmlContent;
   final double minHeight;
@@ -30,35 +39,56 @@ class HtmlPreviewBox extends StatelessWidget {
     return Container(
       width: double.infinity,
       constraints: BoxConstraints(minHeight: minHeight),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppTheme.inputBg(context),
-        borderRadius: BorderRadius.circular(12),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.25)),
       ),
       child: trimmed.isEmpty
-          ? Center(
+          ? const Center(
               child: Text(
                 'Paste or type HTML body to preview how it looks',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
-                  color: AppTheme.textSecondary(context),
+                  color: Color(0xFF64748B),
                 ),
                 textAlign: TextAlign.center,
               ),
             )
           : HtmlWidget(
               trimmed,
-              textStyle: TextStyle(
+              textStyle: const TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 14,
-                height: 1.45,
-                color: AppTheme.textPrimary(context),
+                height: 1.48,
+                color: Color(0xFF111827),
               ),
               customStylesBuilder: (element) {
-                if (element.localName == 'a') {
-                  return {'color': '#2563EB', 'text-decoration': 'underline'};
+                final tag = element.localName;
+                final inlineStyle = (element.attributes['style'] ?? '').toLowerCase();
+                if (tag == 'a') {
+                  final hasButtonStyle = inlineStyle.contains('background') ||
+                      inlineStyle.contains('padding') ||
+                      inlineStyle.contains('color');
+                  if (!hasButtonStyle) {
+                    return {'color': '#2563EB', 'text-decoration': 'underline'};
+                  }
+                  if (!inlineStyle.contains('display')) {
+                    return {'display': 'inline-block'};
+                  }
+                }
+                if (tag == 'button' && !inlineStyle.contains('background')) {
+                  return {
+                    'display': 'inline-block',
+                    'background-color': '#2563EB',
+                    'color': '#FFFFFF',
+                    'padding': '10px 18px',
+                    'border-radius': '8px',
+                    'font-weight': '600',
+                    'text-decoration': 'none',
+                  };
                 }
                 return null;
               },
@@ -158,7 +188,8 @@ class _ToggleChip extends StatelessWidget {
   }
 }
 
-/// Opens a blurred-backdrop, blur-animated popup rendering the HTML template with clickable links.
+/// Opens a blurred-backdrop, blur-animated popup rendering the HTML template with clickable links
+/// and a Code | Preview toggle to inspect either the live email or raw HTML source.
 void showHtmlPreviewDialog(
   BuildContext context, {
   required String title,
@@ -168,103 +199,152 @@ void showHtmlPreviewDialog(
   showBlurredDialog(
     context: context,
     builder: (ctx) {
-      final maxW = min(MediaQuery.of(ctx).size.width * 0.90, 440.0);
-      final maxH = MediaQuery.of(ctx).size.height * 0.72;
-      return Center(
-        child: Container(
-          width: maxW,
-          constraints: BoxConstraints(maxHeight: maxH),
-          margin: const EdgeInsets.symmetric(horizontal: 18),
-          decoration: BoxDecoration(
-            color: AppTheme.cardBg(ctx),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppTheme.border(ctx)),
-            boxShadow: [
-              BoxShadow(
-                color: AppTheme.primaryBlue.withValues(alpha: 0.14),
-                blurRadius: 30,
-                offset: const Offset(0, 12),
+      bool showCode = false;
+      final maxW = min(MediaQuery.of(ctx).size.width * 0.92, 460.0);
+      final maxH = MediaQuery.of(ctx).size.height * 0.78;
+      return StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return Center(
+            child: Container(
+              width: maxW,
+              constraints: BoxConstraints(maxHeight: maxH),
+              margin: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(ctx),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppTheme.border(ctx)),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.primaryBlue.withValues(alpha: 0.14),
+                    blurRadius: 30,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.visibility_rounded,
-                          color: AppTheme.primaryBlue,
-                          size: 18,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Outfit',
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary(ctx),
-                              ),
+              child: Material(
+                color: Colors.transparent,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 16, 10, 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            Text(
-                              isSubject ? 'Subject Preview' : 'HTML Email Preview • Links Clickable',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                color: AppTheme.textSecondary(ctx),
-                              ),
+                            child: const Icon(
+                              Icons.visibility_rounded,
+                              color: AppTheme.primaryBlue,
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Outfit',
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary(ctx),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  isSubject ? 'Subject Preview' : 'HTML Email Preview • Links Clickable',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 11,
+                                    color: AppTheme.textSecondary(ctx),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!isSubject)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            CodePreviewToggle(
+                              showPreview: !showCode,
+                              onChanged: (preview) => setDialogState(() => showCode = !preview),
+                            ),
+                            TextButton.icon(
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: htmlContent));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('HTML copied to clipboard')),
+                                );
+                              },
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: const Text('Copy', style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600)),
                             ),
                           ],
                         ),
                       ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                    Divider(height: 1, color: AppTheme.border(ctx)),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        child: isSubject
+                            ? SelectableText(
+                                htmlContent,
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary(ctx),
+                                ),
+                              )
+                            : showCode
+                                ? Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.inputBg(ctx),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: AppTheme.border(ctx)),
+                                    ),
+                                    child: SelectableText(
+                                      htmlContent,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 12,
+                                        height: 1.45,
+                                        color: AppTheme.textPrimary(ctx),
+                                      ),
+                                    ),
+                                  )
+                                : HtmlPreviewBox(htmlContent: htmlContent, minHeight: 140),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Divider(height: 1, color: AppTheme.border(ctx)),
-                Flexible(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.all(18),
-                    child: isSubject
-                        ? SelectableText(
-                            htmlContent,
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary(ctx),
-                            ),
-                          )
-                        : HtmlPreviewBox(htmlContent: htmlContent, minHeight: 120),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms),
+              ),
+            ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms),
+          );
+        },
       );
     },
   );

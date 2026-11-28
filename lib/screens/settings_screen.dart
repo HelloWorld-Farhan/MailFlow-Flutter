@@ -310,59 +310,124 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   Widget _buildList(List<TemplateItem> items, String type) {
     if (items.isEmpty) {
       return Center(
-        child: Text('No saved ${type.toLowerCase()} templates yet.', style: const TextStyle(color: AppTheme.textLight)),
+        child: Text(
+          'No saved ${type.toLowerCase()} templates yet.',
+          style: TextStyle(fontFamily: 'Inter', color: AppTheme.textSecondary(context)),
+        ),
       );
     }
+    final isBody = type == 'Body';
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+      physics: const BouncingScrollPhysics(),
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: GlassContainer(
-            borderRadius: 16,
+            borderRadius: 18,
             blurSigma: 10,
-            color: AppTheme.surfaceBg(context).withValues(alpha: 0.88),
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              title: Text(item.name, style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w600, color: AppTheme.textPrimary(context))),
-              subtitle: Text(item.content, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Inter', color: AppTheme.textSecondary(context))),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    tooltip: 'Preview',
-                    icon: const Icon(Icons.visibility_rounded, color: AppTheme.primaryBlue),
-                    onPressed: () => showHtmlPreviewDialog(
-                      context,
-                      title: item.name,
-                      htmlContent: item.content,
-                      isSubject: type == 'Subject',
+            color: AppTheme.surfaceBg(context).withValues(alpha: 0.92),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Outfit',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary(context),
+                        ),
+                      ),
                     ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isBody ? 'HTML' : 'Subject',
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryBlue,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  item.content,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13,
+                    height: 1.35,
+                    color: AppTheme.textSecondary(context),
                   ),
-                  IconButton(
-                    tooltip: 'Copy',
-                    icon: Icon(Icons.copy_rounded, color: AppTheme.textSecondary(context)),
-                    onPressed: () {
-                      import_services.Clipboard.setData(import_services.ClipboardData(text: item.content));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Content copied to clipboard', style: TextStyle(fontFamily: 'Inter'))),
-                      );
-                    },
-                  ),
-                  IconButton(
-                    tooltip: 'Edit',
-                    icon: const Icon(Icons.edit_rounded, color: AppTheme.primaryBlue),
-                    onPressed: () => _showTemplateModal(editItem: item, type: type),
-                  ),
-                  IconButton(
-                    tooltip: 'Delete',
-                    icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed),
-                    onPressed: () => _deleteTemplate(item.id),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 12),
+                Divider(height: 1, color: AppTheme.border(context)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _TemplateActionPill(
+                      icon: Icons.visibility_rounded,
+                      label: 'Preview',
+                      color: AppTheme.primaryBlue,
+                      onTap: () => showHtmlPreviewDialog(
+                        context,
+                        title: item.name,
+                        htmlContent: item.content,
+                        isSubject: !isBody,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _TemplateActionPill(
+                      icon: Icons.copy_rounded,
+                      label: 'Copy',
+                      color: AppTheme.textSecondary(context),
+                      onTap: () {
+                        import_services.Clipboard.setData(
+                          import_services.ClipboardData(text: item.content),
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Content copied to clipboard', style: TextStyle(fontFamily: 'Inter')),
+                          ),
+                        );
+                      },
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Edit',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.edit_rounded, color: AppTheme.primaryBlue, size: 20),
+                      onPressed: () => _showTemplateModal(editItem: item, type: type),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed, size: 20),
+                      onPressed: () => _deleteTemplate(item.id),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ).animate().fade(duration: 240.ms).blur(begin: const Offset(5, 5), end: Offset.zero, duration: 240.ms),
         );
@@ -407,6 +472,50 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
         icon: const Icon(Icons.add_rounded),
         backgroundColor: AppTheme.primaryBlue,
         foregroundColor: Colors.white,
+      ),
+    );
+  }
+}
+
+class _TemplateActionPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _TemplateActionPill({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
