@@ -374,7 +374,7 @@ class BackendService {
           : {},
       queuedAfter: row['queued_after']?.toString(),
       forceWeekend: row['force_weekend'] == true,
-      delayMinutes: (row['delay_minutes'] as num?)?.toInt() ?? 0,
+      delayMinutes: (mergeMeta?['delayMinutes'] as num?)?.toInt() ?? (row['delay_minutes'] as num?)?.toInt() ?? 0,
       nextSendAt: nextSendAt,
     );
   }

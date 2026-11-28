@@ -107,13 +107,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
     });
   }
 
-  Future<void> _runCheck() async {
+  Future<void> _runCheck({bool forceRefresh = false}) async {
     setState(() {
       _state = _UpdateState.checking;
       _errorMessage = null;
     });
 
-    final result = await UpdateService.checkForUpdates();
+    final result = await UpdateService.checkForUpdates(forceRefresh: forceRefresh);
     if (!mounted) return;
 
     setState(() {
@@ -571,7 +571,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
           children: [
             Expanded(
               child: OutlinedButton(
-                onPressed: _runCheck,
+                onPressed: () => _runCheck(forceRefresh: true),
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   side: BorderSide(color: AppTheme.border(context)),
