@@ -260,7 +260,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
             ),
             const SizedBox(height: 20),
             const Text(
-              'Checking GitHub for updates...',
+              'Checking server for updates...',
               style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 14,
@@ -349,7 +349,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           ),
                         if (release.platformDownloadUrl == null)
                           const Text(
-                            'Download this release from GitHub Releases on this device.',
+                            'Download this release from the server on this device.',
                             style: TextStyle(
                               fontFamily: 'Inter',
                               fontSize: 12,

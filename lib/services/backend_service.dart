@@ -7,6 +7,7 @@ import '../models/scheduled_email.dart';
 import '../utils/date_helpers.dart';
 import 'app_config.dart';
 import 'background_sync_service.dart';
+import 'storage_service.dart';
 
 enum CloudStatus { connecting, connected, offline }
 
@@ -128,7 +129,9 @@ class BackendService {
       throw Exception('Invalid schedule date/time format.');
     }
 
+    final deviceId = await StorageService.getDeviceId();
     final payload = {
+      'deviceId': deviceId,
       'scheduleName': email.scheduleName,
       'senderEmail': email.senderEmail,
       'type': email.isMerged ? 'Merged' : email.type,
@@ -202,14 +205,16 @@ class BackendService {
     return data;
   }
 
-  /// Fetches campaigns + nested recipient job statuses from Supabase REST.
+  /// Fetches this device's campaigns + nested recipient job statuses from Supabase REST.
   static Future<List<ScheduledEmail>> fetchCampaigns() async {
+    final deviceId = await StorageService.getDeviceId();
     final uri = Uri.parse(
       '${AppConfig.supabaseUrl}/rest/v1/campaigns'
       '?select=id,schedule_name,sender_email,type,subject,body,daily_limit,delay_minutes,'
       'total_count,sent_count,failed_count,status,force_weekend,queued_after,'
       'pdf_name,scheduled_date,scheduled_time,merge_meta,created_at,'
       'email_jobs(recipient_email,status,error_message,send_at,sent_at)'
+      '&device_id=eq.${Uri.encodeComponent(deviceId)}'
       '&email_jobs.order=send_at.asc'
       '&order=created_at.desc',
     );
@@ -221,13 +226,21 @@ class BackendService {
     return rows.map((row) => _mapCampaignRow(row as Map<String, dynamic>)).toList();
   }
 
-  /// Fetches today's (UTC) per-sender sent counts from Supabase `daily_usage`.
+  /// Fetches today's (UTC) per-sender sent counts for senders authenticated on this device.
   static Future<Map<String, int>> fetchDailyLimits() async {
+    final localSenders = (await StorageService.getSenderEmails())
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    if (localSenders.isEmpty) return {};
+
     final nowUtc = DateTime.now().toUtc();
     final ymd =
         '${nowUtc.year}-${nowUtc.month.toString().padLeft(2, '0')}-${nowUtc.day.toString().padLeft(2, '0')}';
+    final inFilter = localSenders.map((s) => '"${s.replaceAll('"', '')}"').join(',');
     final uri = Uri.parse(
-      '${AppConfig.supabaseUrl}/rest/v1/daily_usage?select=sender_email,sent_count&usage_date=eq.$ymd',
+      '${AppConfig.supabaseUrl}/rest/v1/daily_usage?select=sender_email,sent_count&usage_date=eq.$ymd&sender_email=in.(${Uri.encodeComponent(inFilter)})',
     );
     final res = await _client.get(uri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15));
     if (res.statusCode != 200) {

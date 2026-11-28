@@ -8,9 +8,11 @@ import 'services/app_config.dart';
 import 'services/backend_service.dart';
 import 'services/background_sync_service.dart';
 import 'services/notification_service.dart';
+import 'services/storage_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await StorageService.runOneTimeFreshResetIfNeeded();
   await AppTheme.loadThemeMode();
   await AppConfig.load();
   await NotificationService.initialize();

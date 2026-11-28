@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/scheduled_email.dart';
@@ -25,6 +26,42 @@ class StorageService {
   static const String _templatesKey = 'saved_templates';
   static const String _draftsKey = 'saved_schedule_drafts';
   static const String _themeModeKey = 'theme_mode';
+  static const String _deviceIdKey = 'mailflow_device_id';
+  static const String _freshResetKey = 'fresh_reset_v205';
+
+  /// Returns a persistent per-device ID stored locally on this phone.
+  static Future<String> getDeviceId() async {
+    final prefs = await SharedPreferences.getInstance();
+    var id = prefs.getString(_deviceIdKey);
+    if (id == null || id.isEmpty) {
+      final rng = Random.secure();
+      final hex = List.generate(12, (_) => rng.nextInt(16).toRadixString(16)).join();
+      id = 'dev_${DateTime.now().millisecondsSinceEpoch}_$hex';
+      await prefs.setString(_deviceIdKey, id);
+    }
+    return id;
+  }
+
+  /// Clears previous local user data once on v2.0.5 so the user starts fresh,
+  /// while preserving the device ID and theme preference for future updates.
+  static Future<void> runOneTimeFreshResetIfNeeded() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_freshResetKey) == true) return;
+    await getDeviceId();
+    for (final key in [
+      _sendersKey,
+      _contactsKey,
+      _contactsSourcesKey,
+      _contactsDatesKey,
+      _contactsTimesKey,
+      _dailyLimitsHistoryKey,
+      _templatesKey,
+      _draftsKey,
+    ]) {
+      await prefs.remove(key);
+    }
+    await prefs.setBool(_freshResetKey, true);
+  }
 
   static Future<ThemeMode> getThemeMode() async {
     final prefs = await SharedPreferences.getInstance();

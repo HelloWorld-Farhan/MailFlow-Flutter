@@ -172,13 +172,13 @@ class UpdateService {
         return UpdateCheckResult(
           hasUpdate: false,
           currentVersion: currentVersion,
-          errorMessage: 'No published releases found on GitHub.',
+          errorMessage: 'No published releases found on the server.',
         );
       } else {
         return UpdateCheckResult(
           hasUpdate: false,
           currentVersion: currentVersion,
-          errorMessage: 'GitHub API error (${response.statusCode})',
+          errorMessage: 'Server error (${response.statusCode})',
         );
       }
     } catch (e) {
