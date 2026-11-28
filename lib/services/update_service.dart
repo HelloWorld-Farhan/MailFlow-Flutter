@@ -141,9 +141,21 @@ class UpdateService {
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=10';
   static const String _latestReleaseUrl =
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
+  static const String _webLatestReleaseUrl =
+      'https://github.com/$_repoOwner/$_repoName/releases/latest';
+
+  static UpdateCheckResult? _cachedResult;
+  static DateTime? _cachedAt;
 
   /// Fetches current version and checks server releases, picking the highest semver release.
-  static Future<UpdateCheckResult> checkForUpdates() async {
+  static Future<UpdateCheckResult> checkForUpdates({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedResult != null &&
+        _cachedAt != null &&
+        DateTime.now().difference(_cachedAt!) < const Duration(minutes: 2)) {
+      return _cachedResult!;
+    }
+
     String currentVersion = '1.0.0';
     try {
       final info = await PackageInfo.fromPlatform();
@@ -173,11 +185,14 @@ class UpdateService {
           }
         }
         if (best != null) {
-          return UpdateCheckResult(
+          final out = UpdateCheckResult(
             hasUpdate: isNewerVersion(best.version, currentVersion),
             currentVersion: currentVersion,
             latestRelease: best,
           );
+          _cachedResult = out;
+          _cachedAt = DateTime.now();
+          return out;
         }
       }
 
@@ -189,13 +204,27 @@ class UpdateService {
         final data = jsonDecode(response.body);
         final release = ReleaseInfo.fromJson(data);
 
-        final hasUpdate = isNewerVersion(release.version, currentVersion);
-        return UpdateCheckResult(
-          hasUpdate: hasUpdate,
+        final out = UpdateCheckResult(
+          hasUpdate: isNewerVersion(release.version, currentVersion),
           currentVersion: currentVersion,
           latestRelease: release,
         );
-      } else if (response.statusCode == 404) {
+        _cachedResult = out;
+        _cachedAt = DateTime.now();
+        return out;
+      }
+
+      // Fallback when GitHub REST API is rate-limited (403): resolve tag via web redirect (no API quota).
+      if (response.statusCode == 403 || listRes.statusCode == 403) {
+        final webFallback = await _checkViaWebRedirect(currentVersion);
+        if (webFallback != null) {
+          _cachedResult = webFallback;
+          _cachedAt = DateTime.now();
+          return webFallback;
+        }
+      }
+
+      if (response.statusCode == 404) {
         return UpdateCheckResult(
           hasUpdate: false,
           currentVersion: currentVersion,
@@ -214,6 +243,36 @@ class UpdateService {
         currentVersion: currentVersion,
         errorMessage: 'Network error: $e',
       );
+    }
+  }
+
+  static Future<UpdateCheckResult?> _checkViaWebRedirect(String currentVersion) async {
+    try {
+      final req = http.Request('GET', Uri.parse(_webLatestReleaseUrl))
+        ..followRedirects = false
+        ..headers['User-Agent'] = 'MailFlow-Updater';
+      final streamed = await req.send().timeout(const Duration(seconds: 15));
+      final location = streamed.headers['location'] ?? '';
+      await streamed.stream.drain<void>();
+      final match = RegExp(r'/releases/tag/([^/?#]+)').firstMatch(location);
+      if (match == null) return null;
+      final tagName = match.group(1)!;
+      final verMatch = RegExp(r'(\d+\.\d+\.\d+)').firstMatch(tagName);
+      final version = verMatch != null ? verMatch.group(1)! : tagName.replaceFirst(RegExp(r'^v'), '');
+      final release = ReleaseInfo(
+        tagName: tagName,
+        version: version,
+        name: 'MailFlow $tagName',
+        body: 'New release available.',
+        apkDownloadUrl: 'https://github.com/$_repoOwner/$_repoName/releases/download/$tagName/app-release.apk',
+      );
+      return UpdateCheckResult(
+        hasUpdate: isNewerVersion(release.version, currentVersion),
+        currentVersion: currentVersion,
+        latestRelease: release,
+      );
+    } catch (_) {
+      return null;
     }
   }
 

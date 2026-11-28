@@ -88,7 +88,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _loadHistory();
     });
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) => _onSecondTick());
-    _updateCheckTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+    _updateCheckTimer = Timer.periodic(const Duration(minutes: 5), (_) {
       _initVersionAndCheckUpdate();
     });
     _scheduleMidnightReset();
@@ -168,7 +168,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       BackendService.verifyCloudConnection();
       _loadHistory();
       final last = _lastUpdateCheckAt;
-      if (last == null || DateTime.now().difference(last) > const Duration(seconds: 30)) {
+      if (last == null || DateTime.now().difference(last) > const Duration(minutes: 2)) {
         _initVersionAndCheckUpdate();
       }
     }
