@@ -199,7 +199,7 @@ class BlurredPageRoute<T> extends PageRouteBuilder<T> {
         );
 }
 
-/// Opens a dialog over a fast, lag-free translucent scrim with scale + fade entrance.
+/// Opens a dialog over an animated full-screen blur + translucent scrim with scale + fade.
 Future<T?> showBlurredDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -209,8 +209,8 @@ Future<T?> showBlurredDialog<T>({
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: 0.45),
-    transitionDuration: const Duration(milliseconds: 180),
+    barrierColor: Colors.black.withValues(alpha: 0.42),
+    transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (ctx, animation, secondaryAnimation) => builder(ctx),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(
@@ -218,12 +218,80 @@ Future<T?> showBlurredDialog<T>({
         curve: Curves.easeOutCubic,
         reverseCurve: Curves.easeInCubic,
       );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-          child: child,
+      final sigma = curved.value * 8.0;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (sigma > 0.05)
+            IgnorePointer(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          Center(
+            child: FadeTransition(
+              opacity: curved,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.93, end: 1.0).animate(curved),
+                child: child,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// Opens a bottom sheet over an animated full-screen blur with smooth slide + fade.
+Future<T?> showBlurredBottomSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) {
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black.withValues(alpha: 0.45),
+    transitionDuration: const Duration(milliseconds: 260),
+    pageBuilder: (ctx, animation, secondaryAnimation) => SafeArea(
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Material(
+          color: Colors.transparent,
+          child: builder(ctx),
         ),
+      ),
+    ),
+    transitionBuilder: (ctx, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      final sigma = curved.value * 8.0;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (sigma > 0.05)
+            IgnorePointer(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.14),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          ),
+        ],
       );
     },
   );

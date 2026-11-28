@@ -137,10 +137,12 @@ class UpdateCheckResult {
 class UpdateService {
   static const String _repoOwner = 'HelloWorld-Farhan';
   static const String _repoName = 'MailFlow-Flutter';
+  static const String _releasesListUrl =
+      'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=10';
   static const String _latestReleaseUrl =
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
 
-  /// Fetches current version and checks GitHub releases for a newer version
+  /// Fetches current version and checks server releases, picking the highest semver release.
   static Future<UpdateCheckResult> checkForUpdates() async {
     String currentVersion = '1.0.0';
     try {
@@ -148,15 +150,40 @@ class UpdateService {
       currentVersion = info.version;
     } catch (_) {}
 
+    const headers = {
+      'Accept': 'application/vnd.github.v3+json',
+      'User-Agent': 'MailFlow-Updater',
+      'Cache-Control': 'no-cache',
+    };
+
     try {
-      final response = await http.get(
-        Uri.parse(_latestReleaseUrl),
-        headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'MailFlow-Updater',
-          'Cache-Control': 'no-cache',
-        },
-      ).timeout(const Duration(seconds: 15));
+      final listRes = await http
+          .get(Uri.parse(_releasesListUrl), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      if (listRes.statusCode == 200) {
+        final rawList = jsonDecode(listRes.body) as List<dynamic>;
+        ReleaseInfo? best;
+        for (final item in rawList) {
+          final map = item as Map<String, dynamic>;
+          if (map['draft'] == true || map['prerelease'] == true) continue;
+          final candidate = ReleaseInfo.fromJson(map);
+          if (best == null || isNewerVersion(candidate.version, best.version)) {
+            best = candidate;
+          }
+        }
+        if (best != null) {
+          return UpdateCheckResult(
+            hasUpdate: isNewerVersion(best.version, currentVersion),
+            currentVersion: currentVersion,
+            latestRelease: best,
+          );
+        }
+      }
+
+      final response = await http
+          .get(Uri.parse(_latestReleaseUrl), headers: headers)
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);

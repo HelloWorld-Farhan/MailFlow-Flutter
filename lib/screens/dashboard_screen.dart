@@ -389,12 +389,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (item.id != existingEmail?.id && (item.scheduleName?.trim().isNotEmpty ?? false))
           item.scheduleName!.trim().toLowerCase(),
     };
-    showModalBottomSheet(
+    showBlurredBottomSheet(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.48),
-      useSafeArea: true,
       builder: (context) => ResponsiveCenter(
         maxWidth: 640,
         child: _ScheduleModal(
@@ -3222,7 +3218,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
         ? '${queueStartDate.day.toString().padLeft(2,'0')}/${queueStartDate.month.toString().padLeft(2,'0')}/${queueStartDate.year}'
         : 'After completion';
 
-    showDialog(
+    showBlurredDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(

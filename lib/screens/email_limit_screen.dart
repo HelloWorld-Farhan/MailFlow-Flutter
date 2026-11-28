@@ -201,10 +201,10 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     final dataset = _activeDataset;
     final totalSent = dataset.values.fold<int>(0, (sum, v) => sum + v);
     final isAllDays = _selectedDate == 'All';
-    final maxCapacity = isAllDays
-        ? math.max(1, dataset.length * _dailyCap * math.max(1, _history.length))
-        : math.max(1, dataset.length * _dailyCap);
-    final capacityPct = dataset.isEmpty ? 0.0 : (totalSent / maxCapacity).clamp(0.0, 1.0);
+    final rawCapacity = isAllDays
+        ? dataset.length * _dailyCap * math.max(1, _history.length)
+        : dataset.length * _dailyCap;
+    final capacityPct = rawCapacity == 0 ? 0.0 : (totalSent / rawCapacity).clamp(0.0, 1.0);
     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
 
     return Scaffold(
@@ -328,7 +328,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '$totalSent / $maxCapacity emails',
+                                    '$totalSent / $rawCapacity emails',
                                     style: const TextStyle(
                                       fontFamily: 'Outfit',
                                       fontSize: 24,
@@ -352,7 +352,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                     runSpacing: 4,
                                     children: [
                                       _kpiBadge('${(capacityPct * 100).toStringAsFixed(0)}% used'),
-                                      _kpiBadge('${(maxCapacity - totalSent).clamp(0, maxCapacity)} left'),
+                                      _kpiBadge('${(rawCapacity - totalSent).clamp(0, rawCapacity)} left'),
                                       _kpiBadge('${dataset.length} Accounts'),
                                     ],
                                   ),
