@@ -2995,6 +2995,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
     _loadTemplates();
     _senderController.addListener(_onSenderChanged);
     _dateController.addListener(_onSenderChanged); // recompute when date changes
+    _timeController.addListener(_validateDateTimeRealtime);
     _scheduleNameController.addListener(_onScheduleNameChanged);
     if (widget.editEmail != null) {
       final e = widget.editEmail!;
@@ -3051,25 +3052,45 @@ class _ScheduleModalState extends State<_ScheduleModal>
     });
   }
 
-  void _onSenderChanged() {
-    _senderLookupDebounce?.cancel();
+  static const String _weekendDateErr = 'Multiple & PDF schedules cannot run on Saturday or Sunday.';
+  static const String _pastTimeErr = 'Selected time has already passed. Choose an upcoming time.';
+
+  void _validateDateTimeRealtime() {
+    if (!mounted) return;
     final typedDate = _dateController.text.trim();
+    final typedTime = _timeController.text.trim();
     final weekendBlocked = _sendType != 'Single' && DateHelpers.isWeekendDmy(typedDate);
     if (weekendBlocked) {
-      if (mounted && (_dateMsg != 'Multiple & PDF schedules cannot run on Saturday or Sunday.' || !_isDateErr)) {
+      if (_dateMsg != _weekendDateErr || !_isDateErr) {
         setState(() {
-          _dateMsg = 'Multiple & PDF schedules cannot run on Saturday or Sunday.';
+          _dateMsg = _weekendDateErr;
           _isDateErr = true;
         });
       }
-    } else if (_isDateErr && _dateMsg == 'Multiple & PDF schedules cannot run on Saturday or Sunday.') {
-      if (mounted) {
-        setState(() {
-          _dateMsg = null;
-          _isDateErr = false;
-        });
+      return;
+    }
+    if (DateHelpers.parseDmy(typedDate) != null && typedTime.length == 5) {
+      if (!DateHelpers.isFutureDmyTime(typedDate, typedTime, _isAm)) {
+        if (_dateMsg != _pastTimeErr || !_isDateErr) {
+          setState(() {
+            _dateMsg = _pastTimeErr;
+            _isDateErr = true;
+          });
+        }
+        return;
       }
     }
+    if (_isDateErr && (_dateMsg == _weekendDateErr || _dateMsg == _pastTimeErr)) {
+      setState(() {
+        _dateMsg = null;
+        _isDateErr = false;
+      });
+    }
+  }
+
+  void _onSenderChanged() {
+    _senderLookupDebounce?.cancel();
+    _validateDateTimeRealtime();
     final email = _senderController.text.trim().toLowerCase();
     final alreadyAuthed = email.isNotEmpty && _suggestedSenders.any((s) => s.toLowerCase() == email);
     if (alreadyAuthed && !_isAuthenticated && mounted) {
@@ -4858,7 +4879,10 @@ class _ScheduleModalState extends State<_ScheduleModal>
                             ),
                             const SizedBox(width: 8),
                             GestureDetector(
-                              onTap: () => setState(() => _isAm = !_isAm),
+                              onTap: () {
+                                setState(() => _isAm = !_isAm);
+                                _validateDateTimeRealtime();
+                              },
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 200),
                                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 17),
@@ -4997,7 +5021,7 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                   child: _quickDateChip(
                     context,
                     label: todayDisabled
-                        ? 'Today (Off)'
+                        ? '${todayDay.length >= 3 ? todayDay.substring(0, 3) : todayDay} • Off'
                         : (isTodaySelected
                             ? todayDay
                             : 'Today (${todayDay.length >= 3 ? todayDay.substring(0, 3) : todayDay})'),
@@ -5012,7 +5036,7 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                   child: _quickDateChip(
                     context,
                     label: tmrwDisabled
-                        ? 'Tmrw (Off)'
+                        ? '${tomorrowDay.length >= 3 ? tomorrowDay.substring(0, 3) : tomorrowDay} • Off'
                         : (isTomorrowSelected
                             ? tomorrowDay
                             : 'Tomorrow (${tomorrowDay.length >= 3 ? tomorrowDay.substring(0, 3) : tomorrowDay})'),
@@ -5024,6 +5048,18 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                 ),
               ],
             ),
+            if (todayDisabled || tmrwDisabled) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Weekend off (Sat/Sun) — Single email only',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: AppTheme.textSecondary(context),
+                  fontFamily: 'Inter',
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
             if (weekdayStr.isNotEmpty && !isTodaySelected && !isTomorrowSelected) ...[
               const SizedBox(height: 4),
               Text(
@@ -5148,6 +5184,34 @@ class _ResendModalState extends State<_ResendModal> {
         _timeController.text = parts[0];
         _isAm = parts[1] == 'AM';
       }
+    }
+    _dateController.addListener(_validateResendRealtime);
+    _timeController.addListener(_validateResendRealtime);
+  }
+
+  void _validateResendRealtime() {
+    if (!mounted) return;
+    final d = _dateController.text.trim();
+    final t = _timeController.text.trim();
+    if (widget.email.type != 'Single' && DateHelpers.isWeekendDmy(d)) {
+      setState(() {
+        _dateMsg = 'Multiple & PDF schedules cannot run on Saturday or Sunday.';
+        _isDateErr = true;
+      });
+      return;
+    }
+    if (DateHelpers.parseDmy(d) != null && t.length == 5 && !DateHelpers.isFutureDmyTime(d, t, _isAm)) {
+      setState(() {
+        _dateMsg = 'Selected time has already passed. Choose an upcoming time.';
+        _isDateErr = true;
+      });
+      return;
+    }
+    if (_isDateErr) {
+      setState(() {
+        _dateMsg = null;
+        _isDateErr = false;
+      });
     }
   }
 

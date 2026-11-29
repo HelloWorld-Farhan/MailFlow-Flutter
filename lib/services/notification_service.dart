@@ -152,6 +152,8 @@ class NotificationService {
   static int _preStartAlarmId(String campaignId) => 300000 + (campaignId.hashCode.abs() % 50000);
   static int _startAlarmId(String campaignId) => 400000 + (campaignId.hashCode.abs() % 50000);
   static const int _parallelSummaryId = 1998;
+  static String? _lastProgressActiveKey;
+  static bool _userDismissedActiveProgress = false;
   static const String updatePayload = 'app_update';
 
   static Color get _notifAccentColor {
@@ -247,11 +249,34 @@ class NotificationService {
       }
     }
 
+    final hadTerminalEvent = events.any(
+      (e) => e.kind == CampaignEventKind.completed || e.kind == CampaignEventKind.failed,
+    );
     if (monitor.shouldUpdateProgress(active)) {
       if (active.isNotEmpty) {
-        await showConsolidatedActiveNotification(active);
+        final activeKey = active.map((e) => e.id).join(',');
+        if (activeKey != _lastProgressActiveKey) {
+          _lastProgressActiveKey = activeKey;
+          _userDismissedActiveProgress = false;
+        } else if (_isAndroid && !_userDismissedActiveProgress) {
+          try {
+            final android = _notificationsPlugin
+                .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+            final current = await android?.getActiveNotifications();
+            if (current != null && !current.any((n) => n.id == _parallelSummaryId)) {
+              _userDismissedActiveProgress = true;
+            }
+          } catch (_) {}
+        }
+        if (!_userDismissedActiveProgress) {
+          await showConsolidatedActiveNotification(active);
+        }
       } else {
-        await cancelNotification(_parallelSummaryId);
+        _lastProgressActiveKey = null;
+        _userDismissedActiveProgress = false;
+        if (!hadTerminalEvent) {
+          await cancelNotification(_parallelSummaryId);
+        }
       }
     }
 
@@ -280,7 +305,8 @@ class NotificationService {
         priority: silent ? Priority.low : Priority.high,
         playSound: !silent,
         onlyAlertOnce: true,
-        ongoing: true,
+        ongoing: false,
+        autoCancel: true,
         showProgress: true,
         maxProgress: 60,
         progress: (60 - secondsLeft).clamp(0, 60),
@@ -333,6 +359,8 @@ class NotificationService {
         priority: Priority.high,
         playSound: true,
         enableVibration: true,
+        ongoing: false,
+        autoCancel: true,
         color: _notifAccentColor,
       ),
     );
@@ -398,6 +426,8 @@ class NotificationService {
         priority: Priority.high,
         playSound: true,
         enableVibration: true,
+        ongoing: false,
+        autoCancel: true,
         color: _notifAccentColor,
       ),
       iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
@@ -448,7 +478,8 @@ class NotificationService {
         priority: Priority.low,
         playSound: false,
         onlyAlertOnce: true,
-        ongoing: true,
+        ongoing: false,
+        autoCancel: true,
         showProgress: totalAll > 0,
         maxProgress: totalAll > 0 ? totalAll : 1,
         progress: totalSent,
@@ -513,6 +544,8 @@ class NotificationService {
         priority: Priority.high,
         playSound: true,
         enableVibration: true,
+        ongoing: false,
+        autoCancel: true,
         color: _notifAccentColor,
       ),
       iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
@@ -562,6 +595,8 @@ class NotificationService {
         priority: Priority.high,
         playSound: true,
         enableVibration: true,
+        ongoing: false,
+        autoCancel: true,
         color: _notifAccentColor,
       ),
       iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
