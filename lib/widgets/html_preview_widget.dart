@@ -1,7 +1,6 @@
 import 'dart:math' show min;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
@@ -21,8 +20,22 @@ Future<bool> launchPreviewUrl(String url) async {
   return launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
+Color? _parseHexColor(String? raw) {
+  if (raw == null) return null;
+  final hex = raw.trim().replaceFirst('#', '');
+  if (hex.length == 6) {
+    final val = int.tryParse('FF$hex', radix: 16);
+    return val != null ? Color(val) : null;
+  }
+  if (hex.length == 8) {
+    final val = int.tryParse(hex, radix: 16);
+    return val != null ? Color(val) : null;
+  }
+  return null;
+}
+
 /// Renders an email HTML snippet on a clean white email canvas with clickable links
-/// and preserved inline CTA button styling.
+/// and preserved `bgcolor` / inline CTA button styling.
 class HtmlPreviewBox extends StatelessWidget {
   final String htmlContent;
   final double minHeight;
@@ -68,19 +81,24 @@ class HtmlPreviewBox extends StatelessWidget {
               customStylesBuilder: (element) {
                 final tag = element.localName;
                 final inlineStyle = (element.attributes['style'] ?? '').toLowerCase();
+                final bgColor = element.attributes['bgcolor'];
+                final styles = <String, String>{};
+                if (bgColor != null && bgColor.trim().isNotEmpty) {
+                  styles['background-color'] = bgColor.trim();
+                }
                 if (tag == 'a') {
                   final hasButtonStyle = inlineStyle.contains('background') ||
                       inlineStyle.contains('padding') ||
                       inlineStyle.contains('color');
                   if (!hasButtonStyle) {
-                    return {'color': '#2563EB', 'text-decoration': 'underline'};
-                  }
-                  if (!inlineStyle.contains('display')) {
-                    return {'display': 'inline-block'};
+                    styles['color'] = '#2563EB';
+                    styles['text-decoration'] = 'underline';
+                  } else if (!inlineStyle.contains('display')) {
+                    styles['display'] = 'inline-block';
                   }
                 }
                 if (tag == 'button' && !inlineStyle.contains('background')) {
-                  return {
+                  styles.addAll({
                     'display': 'inline-block',
                     'background-color': '#2563EB',
                     'color': '#FFFFFF',
@@ -88,7 +106,43 @@ class HtmlPreviewBox extends StatelessWidget {
                     'border-radius': '8px',
                     'font-weight': '600',
                     'text-decoration': 'none',
-                  };
+                  });
+                }
+                return styles.isEmpty ? null : styles;
+              },
+              customWidgetBuilder: (element) {
+                // Render email CTA table cells (<td bgcolor="..."><a href="...">Label</a></td>)
+                // as crisp native rounded buttons so they never render white-on-white.
+                if (element.localName == 'td' && element.attributes.containsKey('bgcolor')) {
+                  final anchor = element.children.where((c) => c.localName == 'a').firstOrNull;
+                  final href = anchor?.attributes['href'];
+                  final label = anchor?.text.trim() ?? '';
+                  final btnBg = _parseHexColor(element.attributes['bgcolor']);
+                  if (anchor != null && href != null && label.isNotEmpty && btnBg != null) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Material(
+                        color: btnBg,
+                        borderRadius: BorderRadius.circular(6),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => launchPreviewUrl(href),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                            child: Text(
+                              label,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
                 }
                 return null;
               },
@@ -157,7 +211,7 @@ class _ToggleChip extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+        duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: selected ? AppTheme.primaryBlue : Colors.transparent,
@@ -188,7 +242,7 @@ class _ToggleChip extends StatelessWidget {
   }
 }
 
-/// Opens a blurred-backdrop, blur-animated popup rendering the HTML template with clickable links
+/// Opens a fast blurred-backdrop popup rendering the HTML template with clickable links
 /// and a Code | Preview toggle to inspect either the live email or raw HTML source.
 void showHtmlPreviewDialog(
   BuildContext context, {
@@ -317,32 +371,40 @@ void showHtmlPreviewDialog(
                                   color: AppTheme.textPrimary(ctx),
                                 ),
                               )
-                            : showCode
-                                ? Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.inputBg(ctx),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: AppTheme.border(ctx)),
-                                    ),
-                                    child: SelectableText(
-                                      htmlContent,
-                                      style: TextStyle(
-                                        fontFamily: 'monospace',
-                                        fontSize: 12,
-                                        height: 1.45,
-                                        color: AppTheme.textPrimary(ctx),
+                            : AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 180),
+                                child: showCode
+                                    ? Container(
+                                        key: const ValueKey('code'),
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.all(14),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.inputBg(ctx),
+                                          borderRadius: BorderRadius.circular(12),
+                                          border: Border.all(color: AppTheme.border(ctx)),
+                                        ),
+                                        child: SelectableText(
+                                          htmlContent,
+                                          style: TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 12,
+                                            height: 1.45,
+                                            color: AppTheme.textPrimary(ctx),
+                                          ),
+                                        ),
+                                      )
+                                    : HtmlPreviewBox(
+                                        key: const ValueKey('preview'),
+                                        htmlContent: htmlContent,
+                                        minHeight: 140,
                                       ),
-                                    ),
-                                  )
-                                : HtmlPreviewBox(htmlContent: htmlContent, minHeight: 140),
+                              ),
                       ),
                     ),
                   ],
                 ),
               ),
-            ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms),
+            ),
           );
         },
       );

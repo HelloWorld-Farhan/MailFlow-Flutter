@@ -464,4 +464,24 @@ void main() {
     final reserved = BackendService.computeSenderReservedByDate([c1, c2], 'sender@gmail.com');
     expect(reserved['06/08/2026'], 2);
   });
+
+  testWidgets('HtmlPreviewBox renders td[bgcolor] CTA button visibly', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: HtmlPreviewBox(
+            htmlContent:
+                '<table><tr><td align="center" bgcolor="#1F3A5F" style="border-radius:4px;">'
+                '<a href="https://drive.google.com/file/d/1yZ0OomPaBUrgKVy0s-cDvVyiBU65LDtS/view" '
+                'style="color:#ffffff;">View My Resume</a></td></tr></table>',
+          ),
+        ),
+      ),
+    );
+    expect(find.text('View My Resume'), findsOneWidget);
+    final mat = tester.widget<Material>(
+      find.ancestor(of: find.text('View My Resume'), matching: find.byType(Material)).first,
+    );
+    expect(mat.color, const Color(0xFF1F3A5F));
+  });
 }

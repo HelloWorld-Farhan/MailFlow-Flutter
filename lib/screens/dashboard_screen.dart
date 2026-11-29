@@ -2779,6 +2779,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
   List<TemplateItem> _savedBodies = [];
   bool _useSavedFormat = false;
   bool _previewBody = false;
+  int _lastBodyLen = 0;
   TemplateItem? _selectedSubject;
   TemplateItem? _selectedBody;
 
@@ -2856,6 +2857,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
       _isAuthenticated = !widget.isDraft;
       _subjectController.text = e.subject;
       _bodyController.text = e.body;
+      _lastBodyLen = e.body.length;
+      _previewBody = RegExp(r'<[a-zA-Z][^>]*>').hasMatch(e.body);
       _dateController.text = e.scheduledDate;
       _isAm = e.scheduledTime.isEmpty || e.scheduledTime.contains('AM');
       _timeController.text = e.scheduledTime.replaceAll(RegExp(r' AM| PM'), '');
@@ -4592,19 +4595,36 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       ],
                     ),
                     const SizedBox(height: 8),
-                    if (_previewBody)
-                      HtmlPreviewBox(htmlContent: _bodyController.text, minHeight: 190)
-                    else
-                      TextField(
-                        controller: _bodyController,
-                        minLines: 8,
-                        maxLines: 15,
-                        decoration: const InputDecoration(
-                          hintText: 'Write your HTML email body here... (e.g. <b>Hello</b>)',
-                          alignLabelWithHint: true,
-                          contentPadding: EdgeInsets.all(16),
-                        ),
-                      ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      child: _previewBody
+                          ? HtmlPreviewBox(
+                              key: const ValueKey('sched_preview'),
+                              htmlContent: _bodyController.text,
+                              minHeight: 190,
+                            )
+                          : TextField(
+                              key: const ValueKey('sched_code'),
+                              controller: _bodyController,
+                              minLines: 8,
+                              maxLines: 15,
+                              onChanged: (val) {
+                                final pastedHtml = !_previewBody &&
+                                    (val.length - _lastBodyLen > 20) &&
+                                    RegExp(r'<[a-zA-Z][^>]*>').hasMatch(val);
+                                _lastBodyLen = val.length;
+                                if (pastedHtml) {
+                                  setState(() => _previewBody = true);
+                                }
+                              },
+                              decoration: const InputDecoration(
+                                hintText: 'Write your HTML email body here... (e.g. <b>Hello</b>)',
+                                alignLabelWithHint: true,
+                                contentPadding: EdgeInsets.all(16),
+                              ),
+                            ),
+                    ),
                     _buildFieldMsg(_bodyMsg, _isBodyErr),
                   ] else ...[
                     _AnimatedDropdownPicker(
@@ -5294,7 +5314,7 @@ class _AnimatedDropdownPicker extends StatelessWidget {
               ),
             ),
           ),
-        ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms);
+        );
       },
     ).then((_) {
       FocusManager.instance.primaryFocus?.unfocus();

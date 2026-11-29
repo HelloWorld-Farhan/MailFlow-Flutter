@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' as import_services;
-import 'package:flutter_animate/flutter_animate.dart';
 import '../models/template_item.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
@@ -54,7 +53,8 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       builder: (dialogContext) {
         String? nameError;
         String? contentError;
-        bool showPreview = false;
+        bool showPreview = editItem != null && type == 'Body';
+        int lastLen = contentController.text.length;
         return StatefulBuilder(
           builder: (context, setModalState) {
             return Dialog(
@@ -157,40 +157,56 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                         ),
                         const SizedBox(height: 8),
                       ],
-                      if (type == 'Body' && showPreview)
-                        HtmlPreviewBox(htmlContent: contentController.text, minHeight: 205)
-                      else
-                        TextField(
-                          controller: contentController,
-                          minLines: type == 'Body' ? 8 : 4,
-                          maxLines: type == 'Body' ? 14 : 8,
-                          onChanged: (_) {
-                            if (contentError != null) {
-                              setModalState(() => contentError = null);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: type == 'Subject' ? 'Subject Line' : null,
-                            hintText: type == 'Subject'
-                                ? 'e.g. Quick question about {{company}}'
-                                : 'Paste or write HTML body...\nExample:\n<p>Hi there,</p>\n<p>Check out <a href="https://example.com">our link</a>.</p>',
-                            labelStyle: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
-                            floatingLabelBehavior: FloatingLabelBehavior.always,
-                            alignLabelWithHint: true,
-                            filled: true,
-                            fillColor: AppTheme.inputBg(context),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.primaryBlue.withValues(alpha: 0.2))),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue.withValues(alpha: 0.2)),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue, width: 2),
-                            ),
-                          ),
-                        ),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        child: (type == 'Body' && showPreview)
+                            ? HtmlPreviewBox(
+                                key: const ValueKey('tpl_preview'),
+                                htmlContent: contentController.text,
+                                minHeight: 205,
+                              )
+                            : TextField(
+                                key: const ValueKey('tpl_code'),
+                                controller: contentController,
+                                minLines: type == 'Body' ? 8 : 4,
+                                maxLines: type == 'Body' ? 14 : 8,
+                                onChanged: (val) {
+                                  final pastedHtml = type == 'Body' &&
+                                      !showPreview &&
+                                      (val.length - lastLen > 20) &&
+                                      containsHtml(val);
+                                  lastLen = val.length;
+                                  if (contentError != null || pastedHtml) {
+                                    setModalState(() {
+                                      contentError = null;
+                                      if (pastedHtml) showPreview = true;
+                                    });
+                                  }
+                                },
+                                decoration: InputDecoration(
+                                  labelText: type == 'Subject' ? 'Subject Line' : null,
+                                  hintText: type == 'Subject'
+                                      ? 'e.g. Quick question about {{company}}'
+                                      : 'Paste or write HTML body...\nExample:\n<p>Hi there,</p>\n<p>Check out <a href="https://example.com">our link</a>.</p>',
+                                  labelStyle: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
+                                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                                  alignLabelWithHint: true,
+                                  filled: true,
+                                  fillColor: AppTheme.inputBg(context),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: AppTheme.primaryBlue.withValues(alpha: 0.2))),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue.withValues(alpha: 0.2)),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    borderSide: BorderSide(color: contentError != null ? AppTheme.errorRed : AppTheme.primaryBlue, width: 2),
+                                  ),
+                                ),
+                              ),
+                      ),
                       if (contentError != null) ...[
                         const SizedBox(height: 8),
                         Container(
@@ -273,7 +289,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                   ),
                 ),
               ),
-            ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms);
+            );
           },
         );
       },
@@ -429,7 +445,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                 ),
               ],
             ),
-          ).animate().fade(duration: 240.ms).blur(begin: const Offset(5, 5), end: Offset.zero, duration: 240.ms),
+          ),
         );
       },
     );
