@@ -314,8 +314,11 @@ class BackendService {
     if (localSenders.isEmpty) return {};
 
     final now = DateTime.now();
+    final nowUtc = now.toUtc();
     final todayDmy = DateHelpers.todayDmy();
-    final todayUtcIso = now.toUtc().toIso8601String().substring(0, 10);
+    final sameUtcCalendarDay =
+        nowUtc.year == now.year && nowUtc.month == now.month && nowUtc.day == now.day;
+    final todayUtcIso = nowUtc.toIso8601String().substring(0, 10);
     final localMidnightUtcIso =
         DateTime(now.year, now.month, now.day).toUtc().toIso8601String();
     final inFilter = localSenders.map((s) => '"${s.replaceAll('"', '')}"').join(',');
@@ -335,7 +338,9 @@ class BackendService {
 
     final (jobsRes, usageRes, localHistory) = await (
       _client.get(jobsUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15)),
-      _client.get(usageUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15)).catchError((_) => http.Response('[]', 200)),
+      sameUtcCalendarDay
+          ? _client.get(usageUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15)).catchError((_) => http.Response('[]', 200))
+          : Future.value(http.Response('[]', 200)),
       StorageService.getDailyLimitsHistory(),
     ).wait;
 

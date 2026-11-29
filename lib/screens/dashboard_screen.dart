@@ -105,6 +105,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _midnightResetTimer?.cancel();
     _midnightResetTimer = Timer(midnight.difference(now), () {
       if (mounted) {
+        setState(() => _totalDailySent = 0);
         _loadHistory();
         _scheduleMidnightReset();
       }
@@ -1530,6 +1531,26 @@ class _EmailCard extends StatelessWidget {
     final sent = item.sentCount;
     final progress = total > 0 ? sent / total : 0.0;
 
+    final canResend = _isSuccess || _isFailed || item.status.startsWith('Daily limit') || item.status.startsWith('Limit Reached');
+    final canEdit = !_isSuccess && !_isFailed && !_isActive;
+    final hasDaysPlan = (item.type == 'PDF' || item.isMerged) && item.dailyLimit > 0 && item.recipients.length > item.dailyLimit;
+    final canPause = _isPausable && (_isActive || item.status == 'Scheduled');
+    final canResume = _isPausable && _isPaused;
+
+    final actionButtons = <Widget>[
+      if (canResend)
+        _ActionBtn(icon: Icons.replay_circle_filled_rounded, label: 'Resend', color: AppTheme.primaryBlue, onTap: onResend),
+      if (canEdit)
+        _ActionBtn(icon: Icons.edit_rounded, label: 'Edit', color: AppTheme.primaryBlue, onTap: onEdit),
+      if (hasDaysPlan)
+        _ActionBtn(icon: Icons.calendar_view_day_rounded, label: 'Plan', color: AppTheme.accentBlue, onTap: () => showMultiDayPlanDialog(context, email: item)),
+      if (canPause)
+        _ActionBtn(icon: Icons.pause_circle_rounded, label: 'Pause', color: AppTheme.warningAmber, onTap: onStop),
+      if (canResume)
+        _ActionBtn(icon: Icons.play_circle_rounded, label: 'Resume', color: AppTheme.successGreen, onTap: onResume),
+      _ActionBtn(icon: Icons.delete_rounded, label: 'Delete', color: AppTheme.errorRed, onTap: onDelete),
+    ];
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
@@ -1548,35 +1569,59 @@ class _EmailCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
-                      width: 48, height: 48,
+                      width: 44, height: 44,
                       decoration: BoxDecoration(
-                        color: clr.withOpacity(0.12),
-                        borderRadius: BorderRadius.circular(14),
+                        color: clr.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(13),
                       ),
                       child: Icon(
                         item.type == 'PDF' ? Icons.picture_as_pdf_rounded : Icons.email_rounded,
                         color: clr, size: 22,
                       ),
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            (item.scheduleName != null && item.scheduleName!.isNotEmpty)
-                                ? item.scheduleName!
-                                : (item.subject.isNotEmpty ? item.subject : '(No Subject)'),
-                            style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w600, fontSize: 15, color: AppTheme.textPrimary(context)),
-                            maxLines: 1, overflow: TextOverflow.ellipsis,
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  (item.scheduleName != null && item.scheduleName!.isNotEmpty)
+                                      ? item.scheduleName!
+                                      : (item.subject.isNotEmpty ? item.subject : '(No Subject)'),
+                                  style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w600, fontSize: 15, color: AppTheme.textPrimary(context)),
+                                  maxLines: 2, overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                constraints: const BoxConstraints(maxWidth: 128),
+                                decoration: BoxDecoration(
+                                  color: clr.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  _statusLabel(),
+                                  style: TextStyle(color: clr, fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 10),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.right,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 6),
                           Row(children: [
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: AppTheme.primaryBlue.withOpacity(0.1), borderRadius: BorderRadius.circular(4)),
+                              decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(4)),
                               child: Text(item.type, style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: AppTheme.primaryBlue, fontWeight: FontWeight.bold)),
                             ),
                             const SizedBox(width: 6),
@@ -1586,18 +1631,14 @@ class _EmailCard extends StatelessWidget {
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                             )),
                           ]),
-                          const SizedBox(height: 2),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              item.status == 'Success' && item.completedAt != null
-                                  ? 'Start: ${item.scheduledTime}  •  End: ${DateHelpers.formatShortDateTime(item.completedAt!, referenceDate: DateHelpers.parseDmy(item.scheduledDate))}'
-                                  : item.scheduledTime,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid),
-                            ),
+                          const SizedBox(height: 3),
+                          Text(
+                            item.status == 'Success' && item.completedAt != null
+                                ? 'Start: ${item.scheduledTime}  •  End: ${DateHelpers.formatShortDateTime(item.completedAt!, referenceDate: DateHelpers.parseDmy(item.scheduledDate))}'
+                                : item.scheduledTime,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid),
                           ),
                           if (total > 1) ...[
                             const SizedBox(height: 3),
@@ -1624,56 +1665,6 @@ class _EmailCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          constraints: const BoxConstraints(maxWidth: 130),
-                          decoration: BoxDecoration(
-                            color: clr.withOpacity(0.10),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            _statusLabel(),
-                            style: TextStyle(color: clr, fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 10),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(children: [
-                          if (_isSuccess || _isFailed || item.status.startsWith('Daily limit') || item.status.startsWith('Limit Reached')) ...[
-                            _ActionBtn(icon: Icons.replay_circle_filled_rounded, color: AppTheme.primaryBlue, onTap: onResend),
-                            const SizedBox(width: 6),
-                          ],
-                          if (!_isSuccess && !_isFailed && !_isActive) ...[
-                            _ActionBtn(icon: Icons.edit_rounded, color: AppTheme.primaryBlue, onTap: onEdit),
-                            const SizedBox(width: 6),
-                          ],
-                          if ((item.type == 'PDF' || item.isMerged) &&
-                              item.dailyLimit > 0 &&
-                              item.recipients.length > item.dailyLimit) ...[
-                            _ActionBtn(
-                              icon: Icons.calendar_view_day_rounded,
-                              color: AppTheme.accentBlue,
-                              onTap: () => showMultiDayPlanDialog(context, email: item),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          if (_isPausable && (_isActive || item.status == 'Scheduled')) ...[
-                            _ActionBtn(icon: Icons.pause_circle_rounded, color: AppTheme.warningAmber, onTap: onStop),
-                            const SizedBox(width: 6),
-                          ],
-                          if (_isPausable && _isPaused) ...[
-                            _ActionBtn(icon: Icons.play_circle_rounded, color: AppTheme.successGreen, onTap: onResume),
-                            const SizedBox(width: 6),
-                          ],
-                          _ActionBtn(icon: Icons.delete_rounded, color: AppTheme.errorRed, onTap: onDelete),
-                        ]),
-                      ],
-                    ),
                   ],
                 ),
                 // Live 60s pre-start countdown, sending delay ticker, or Done badge
@@ -1694,12 +1685,26 @@ class _EmailCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                     child: LinearProgressIndicator(
                       value: progress,
-                      backgroundColor: clr.withOpacity(0.12),
+                      backgroundColor: clr.withValues(alpha: 0.12),
                       valueColor: AlwaysStoppedAnimation<Color>(clr),
                       minHeight: 5,
                     ),
                   ),
                 ],
+                const SizedBox(height: 12),
+                Container(
+                  height: 1,
+                  color: AppTheme.border(context).withValues(alpha: 0.55),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    for (int i = 0; i < actionButtons.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(child: actionButtons[i]),
+                    ],
+                  ],
+                ),
               ],
             ),
           ),
@@ -1711,9 +1716,10 @@ class _EmailCard extends StatelessWidget {
 
 class _ActionBtn extends StatelessWidget {
   final IconData icon;
+  final String? label;
   final Color color;
   final VoidCallback onTap;
-  const _ActionBtn({required this.icon, required this.color, required this.onTap});
+  const _ActionBtn({required this.icon, this.label, required this.color, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1723,11 +1729,36 @@ class _ActionBtn extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
-        child: SizedBox(
-          width: 38,
-          height: 38,
-          child: Icon(icon, color: color, size: 18),
-        ),
+        child: label != null
+            ? Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, color: color, size: 15),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        label!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : SizedBox(
+                width: 38,
+                height: 38,
+                child: Icon(icon, color: color, size: 18),
+              ),
       ),
     );
   }
@@ -3145,10 +3176,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       // Detach IME cleanly before backgrounding so Android never leaves a blank keyboard gap on return.
       FocusManager.instance.primaryFocus?.unfocus();
-      if (!_savedOrSubmitted) {
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      if (state == AppLifecycleState.paused && !_savedOrSubmitted) {
         unawaited(_autoSaveDraftIfNeeded());
       }
     } else if (state == AppLifecycleState.resumed) {
@@ -3156,6 +3188,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
         if (!mounted) return;
         if (MediaQuery.viewInsetsOf(context).bottom == 0) {
           FocusManager.instance.primaryFocus?.unfocus();
+          SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
         }
         setState(() {});
       });
@@ -3402,10 +3435,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       }
     }
     
-    if (_scheduleNameController.text.trim().isNotEmpty && _isScheduleNameDuplicate) {
-      _showMsg('scheduleName', 'Schedule name already exists. Please use a unique name.');
-      return;
-    }
+    // Same-name schedules are allowed with a warning; matching drafts are cleaned up on submit.
     if (_sendType == 'Multiple' || _sendType == 'PDF') {
       if (_scheduleNameController.text.trim().isEmpty) { _showMsg('scheduleName', 'Please provide a schedule name.'); return; }
     }
@@ -3767,7 +3797,9 @@ class _ScheduleModalState extends State<_ScheduleModal>
       child: GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
       behavior: HitTestBehavior.opaque,
-      child: Container(
+      child: AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
       decoration: BoxDecoration(
         color: AppTheme.cardBg(context),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -3917,23 +3949,23 @@ class _ScheduleModalState extends State<_ScheduleModal>
                         child: Row(
                           children: [
                             Icon(
-                              _isScheduleNameDuplicate ? Icons.cancel_rounded : Icons.check_circle_rounded,
+                              _isScheduleNameDuplicate ? Icons.warning_amber_rounded : Icons.check_circle_rounded,
                               size: 14,
-                              color: _isScheduleNameDuplicate ? AppTheme.errorRed : AppTheme.successGreen,
+                              color: _isScheduleNameDuplicate ? AppTheme.warningAmber : AppTheme.successGreen,
                             ),
                             const SizedBox(width: 5),
                             Expanded(
                               child: Text(
                                 matchingDraft != null
-                                    ? 'A draft named "${matchingDraft.scheduleName}" already exists'
+                                    ? 'A draft named "${matchingDraft.scheduleName}" exists — saving will replace it'
                                     : (_isScheduleNameDuplicate
-                                        ? 'Name already exists — please choose a unique name'
+                                        ? 'Name already exists — you can still proceed'
                                         : 'Unique schedule name available'),
                                 style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
-                                  color: _isScheduleNameDuplicate ? AppTheme.errorRed : AppTheme.successGreen,
+                                  color: _isScheduleNameDuplicate ? AppTheme.warningAmber : AppTheme.successGreen,
                                 ),
                               ),
                             ),
@@ -4357,7 +4389,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
                   if (_sendType == 'PDF') ...[
                     GestureDetector(
-                      onTap: widget.editEmail != null ? null : _pickPdf,
+                      onTap: (widget.editEmail != null && !widget.isDraft) ? null : _pickPdf,
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(20),
