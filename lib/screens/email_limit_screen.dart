@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import '../models/scheduled_email.dart';
 import '../services/backend_service.dart';
 import '../services/storage_service.dart';
@@ -24,6 +23,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   Map<String, Map<String, int>> _history = {};
   String _selectedDate = 'Today'; // 'Today' | 'DD/MM/YYYY' | 'All'
   String _statusFilter = 'All'; // 'All' | 'Active' | 'Near' | 'Full' | 'Unused'
+  String? _activeChartSender;
   final TextEditingController _searchCtrl = TextEditingController();
 
   bool _isLoading = true;
@@ -37,7 +37,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     super.initState();
     _spinController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 700),
+      duration: const Duration(milliseconds: 650),
     );
     _searchCtrl.addListener(() => setState(() {}));
     _loadLimits();
@@ -98,7 +98,6 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
       final upcomingReserved = BackendService.computeUpcomingReservedByDate(campaigns);
       final todayKey = DateHelpers.todayDmy();
-      // Include today's pending/sending jobs alongside sent count so today's remaining quota is exact.
       final todayReserved = upcomingReserved[todayKey] ?? const {};
       for (final e in todayReserved.entries) {
         merged[e.key] = (merged[e.key] ?? 0) + e.value;
@@ -157,19 +156,15 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   String _todayLabel() {
     final now = DateTime.now();
     const months = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December'
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
     ];
-    const weekdays = [
-      'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'
-    ];
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     return '${weekdays[now.weekday - 1]}, ${now.day} ${months[now.month - 1]} ${now.year}';
   }
 
   Map<String, int> get _activeDataset {
-    if (_selectedDate == 'Today') {
-      return _todayLimits;
-    }
+    if (_selectedDate == 'Today') return _todayLimits;
     if (_selectedDate == 'All') {
       final totals = <String, int>{};
       for (final dayMap in _history.values) {
@@ -210,17 +205,36 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   @override
   Widget build(BuildContext context) {
     final todayKey = DateHelpers.todayDmy();
-    final pastDates = _history.keys.where((d) => d != todayKey).toList().reversed.toList();
-    final dateOptions = ['Today', ...pastDates, 'All'];
+    final otherDates = _history.keys.where((d) => d != todayKey).toList().reversed.toList();
+    final dateOptions = ['Today', ...otherDates, 'All'];
     final entries = _filteredEntries;
     final dataset = _activeDataset;
-    final totalSent = dataset.values.fold<int>(0, (sum, v) => sum + v);
+    final totalUsed = dataset.values.fold<int>(0, (sum, v) => sum + v);
     final isAllDays = _selectedDate == 'All';
     final rawCapacity = isAllDays
         ? dataset.length * _dailyCap * math.max(1, _history.length)
         : dataset.length * _dailyCap;
-    final capacityPct = rawCapacity == 0 ? 0.0 : (totalSent / rawCapacity).clamp(0.0, 1.0);
+    final remainingTotal = (rawCapacity - totalUsed).clamp(0, rawCapacity);
+    final capacityPct = rawCapacity == 0 ? 0.0 : (totalUsed / rawCapacity).clamp(0.0, 1.0);
     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+
+    // Distribution buckets for PowerBI stacked bar
+    int safeCount = 0, nearCount = 0, fullCount = 0, unusedCount = 0;
+    for (final v in dataset.values) {
+      if (v >= _dailyCap) {
+        fullCount++;
+      } else if (v >= 31) {
+        nearCount++;
+      } else if (v > 0) {
+        safeCount++;
+      } else {
+        unusedCount++;
+      }
+    }
+
+    final hoveredEntry = _activeChartSender != null
+        ? entries.where((e) => e.key == _activeChartSender).firstOrNull
+        : (entries.isNotEmpty ? entries.first : null);
 
     return Scaffold(
       backgroundColor: AppTheme.surfaceBg(context),
@@ -284,22 +298,22 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
               child: CustomScrollView(
                 physics: const BouncingScrollPhysics(),
                 slivers: [
-                  // ── Power BI Summary + Animated Donut Gauge ─────────────
+                  // ── Compact Executive KPI Strip ───────────────────────────
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                       child: Container(
-                        padding: const EdgeInsets.all(18),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         decoration: BoxDecoration(
                           gradient: const LinearGradient(
-                            colors: [AppTheme.primaryBlue, AppTheme.accentBlue],
+                            colors: [Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF0EA5E9)],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                           ),
-                          borderRadius: BorderRadius.circular(22),
+                          borderRadius: BorderRadius.circular(20),
                           boxShadow: [
                             BoxShadow(
-                              color: AppTheme.primaryBlue.withValues(alpha: 0.28),
+                              color: AppTheme.primaryBlue.withValues(alpha: 0.24),
                               blurRadius: 16,
                               offset: const Offset(0, 6),
                             ),
@@ -309,11 +323,11 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                           children: [
                             TweenAnimationBuilder<double>(
                               tween: Tween(begin: 0, end: capacityPct),
-                              duration: const Duration(milliseconds: 850),
+                              duration: const Duration(milliseconds: 520),
                               curve: Curves.easeOutCubic,
                               builder: (context, val, _) => SizedBox(
-                                width: 76,
-                                height: 76,
+                                width: 64,
+                                height: 64,
                                 child: CustomPaint(
                                   painter: _CapacityRingPainter(progress: val),
                                   child: Center(
@@ -322,7 +336,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                       style: const TextStyle(
                                         fontFamily: 'Outfit',
                                         fontWeight: FontWeight.w800,
-                                        fontSize: 16,
+                                        fontSize: 15,
                                         color: Colors.white,
                                       ),
                                     ),
@@ -330,45 +344,34 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 16),
+                            const SizedBox(width: 14),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
                                     _selectedDate == 'Today'
-                                        ? 'Today Sent'
-                                        : (_selectedDate == 'All' ? 'All Saved Days Sent' : 'Sent on $_selectedDate'),
-                                    style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: Colors.white70),
+                                        ? 'Today Quota (Sent + Reserved)'
+                                        : (_selectedDate == 'All' ? 'All Saved Days' : 'Quota on $_selectedDate'),
+                                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, color: Colors.white70),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '$totalSent / $rawCapacity emails',
+                                    '$totalUsed / $rawCapacity',
                                     style: const TextStyle(
                                       fontFamily: 'Outfit',
-                                      fontSize: 24,
+                                      fontSize: 22,
                                       fontWeight: FontWeight.w800,
                                       color: Colors.white,
                                     ),
                                   ),
                                   const SizedBox(height: 6),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: LinearProgressIndicator(
-                                      value: capacityPct,
-                                      minHeight: 7,
-                                      backgroundColor: Colors.white.withValues(alpha: 0.22),
-                                      valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
                                   Wrap(
-                                    spacing: 8,
+                                    spacing: 6,
                                     runSpacing: 4,
                                     children: [
-                                      _kpiBadge('${(capacityPct * 100).toStringAsFixed(0)}% used'),
-                                      _kpiBadge('${(rawCapacity - totalSent).clamp(0, rawCapacity)} left'),
-                                      _kpiBadge('${dataset.length} Accounts'),
+                                      _kpiBadge('$remainingTotal left'),
+                                      _kpiBadge('${dataset.length} accounts'),
                                     ],
                                   ),
                                 ],
@@ -376,55 +379,122 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                             ),
                           ],
                         ),
-                      ).animate().fade(duration: 380.ms).slideY(begin: 0.14),
-                    ),
-                  ),
-
-                  // ── Date Filter Chips (Today + Saved Days + All) ────────
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: dateOptions.map((d) {
-                            final selected = _selectedDate == d;
-                            return Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(
-                                  d == 'All' ? 'All Days' : d,
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: selected ? Colors.white : AppTheme.textPrimary(context),
-                                  ),
-                                ),
-                                selected: selected,
-                                selectedColor: AppTheme.primaryBlue,
-                                backgroundColor: AppTheme.cardBg(context),
-                                side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
-                                showCheckmark: false,
-                                onSelected: (_) => setState(() => _selectedDate = d),
-                              ),
-                            );
-                          }).toList(),
-                        ),
                       ),
                     ),
                   ),
 
-                  // ── Search + Status Filter Chips ─────────────────────────
+                  // ── PowerBI Distribution Breakdown ───────────────────────
+                  if (dataset.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: AppTheme.cardBg(context),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: AppTheme.border(context)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Account Health Breakdown',
+                                    style: TextStyle(
+                                      fontFamily: 'Outfit',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary(context),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Tap to filter',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      color: AppTheme.textSecondary(context),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: SizedBox(
+                                  height: 10,
+                                  child: Row(
+                                    children: [
+                                      if (safeCount > 0)
+                                        Expanded(flex: safeCount, child: Container(color: AppTheme.successGreen)),
+                                      if (nearCount > 0)
+                                        Expanded(flex: nearCount, child: Container(color: AppTheme.warningAmber)),
+                                      if (fullCount > 0)
+                                        Expanded(flex: fullCount, child: Container(color: AppTheme.errorRed)),
+                                      if (unusedCount > 0)
+                                        Expanded(flex: unusedCount, child: Container(color: AppTheme.primaryBlue.withValues(alpha: 0.25))),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 6,
+                                children: [
+                                  _legendFilter('Active', 'Safe ($safeCount)', AppTheme.successGreen),
+                                  _legendFilter('Near', 'Near ($nearCount)', AppTheme.warningAmber),
+                                  _legendFilter('Full', 'Full ($fullCount)', AppTheme.errorRed),
+                                  _legendFilter('Unused', 'Unused ($unusedCount)', AppTheme.primaryBlue),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // ── Date Filter Chips + Search ───────────────────────────
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                       child: Column(
                         children: [
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: dateOptions.map((d) {
+                                final selected = _selectedDate == d;
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    label: Text(
+                                      d == 'All' ? 'All Days' : d,
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: selected ? Colors.white : AppTheme.textPrimary(context),
+                                      ),
+                                    ),
+                                    selected: selected,
+                                    selectedColor: AppTheme.primaryBlue,
+                                    backgroundColor: AppTheme.cardBg(context),
+                                    side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
+                                    showCheckmark: false,
+                                    onSelected: (_) => setState(() => _selectedDate = d),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
                           TextField(
                             controller: _searchCtrl,
                             decoration: InputDecoration(
-                              hintText: 'Filter by sender email...',
+                              hintText: 'Search sender email...',
                               prefixIcon: const Icon(Icons.search_rounded, size: 18),
                               isDense: true,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -436,66 +506,32 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   : null,
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                ('All', 'All'),
-                                ('Active', 'Active (>0)'),
-                                ('Near', '31–49'),
-                                ('Full', 'Limit 50'),
-                                ('Unused', 'Unused (0)'),
-                              ].map((pair) {
-                                final selected = _statusFilter == pair.$1;
-                                return Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ChoiceChip(
-                                    label: Text(
-                                      pair.$2,
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: selected ? Colors.white : AppTheme.textPrimary(context),
-                                      ),
-                                    ),
-                                    selected: selected,
-                                    selectedColor: AppTheme.accentBlue,
-                                    backgroundColor: AppTheme.cardBg(context),
-                                    side: BorderSide(color: selected ? AppTheme.accentBlue : AppTheme.border(context)),
-                                    showCheckmark: false,
-                                    onSelected: (_) => setState(() => _statusFilter = pair.$1),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ),
                         ],
                       ),
                     ),
                   ),
 
-                  // ── Power BI Animated Bar Chart ─────────────────────────
+                  // ── Interactive PowerBI Column Chart with Hover Tooltip ──
                   if (entries.isNotEmpty)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
-                        child: GlassContainer(
-                          borderRadius: 20,
-                          blurSigma: 12,
-                          color: AppTheme.cardBg(context).withValues(alpha: 0.90),
-                          borderColor: AppTheme.border(context),
+                        child: Container(
                           padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: AppTheme.cardBg(context),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppTheme.border(context)),
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
                                   Icon(Icons.bar_chart_rounded, size: 18, color: accent),
-                                  const SizedBox(width: 8),
+                                  const SizedBox(width: 6),
                                   Text(
-                                    'Sender Quota Chart (${isAllDays ? "Total" : "Limit $_dailyCap"})',
+                                    'Sender Capacity Chart',
                                     style: TextStyle(
                                       fontFamily: 'Outfit',
                                       fontWeight: FontWeight.w700,
@@ -503,11 +539,63 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                       color: AppTheme.textPrimary(context),
                                     ),
                                   ),
+                                  const Spacer(),
+                                  Text(
+                                    'Hover / Tap bar',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      color: AppTheme.textSecondary(context),
+                                    ),
+                                  ),
                                 ],
                               ),
+                              if (hoveredEntry != null) ...[
+                                const SizedBox(height: 10),
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 160),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: _colorFor(hoveredEntry.value).withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _colorFor(hoveredEntry.value).withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          hoveredEntry.key,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.textPrimary(context),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        isAllDays
+                                            ? '${hoveredEntry.value} sent'
+                                            : '${hoveredEntry.value}/$_dailyCap • ${math.max(0, _dailyCap - hoveredEntry.value)} left',
+                                        style: TextStyle(
+                                          fontFamily: 'Outfit',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: _colorFor(hoveredEntry.value),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 14),
                               SizedBox(
-                                height: 150,
+                                height: 148,
                                 child: ListView.separated(
                                   scrollDirection: Axis.horizontal,
                                   itemCount: entries.length,
@@ -519,63 +607,79 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                         : _dailyCap;
                                     final ratio = (item.value / cap).clamp(0.0, 1.0);
                                     final c = _colorFor(item.value);
+                                    final isSelected = hoveredEntry?.key == item.key;
                                     final shortName = item.key.split('@').first;
-                                    return SizedBox(
-                                      width: 54,
-                                      child: Column(
-                                        mainAxisAlignment: MainAxisAlignment.end,
-                                        children: [
-                                          Text(
-                                            '${item.value}',
-                                            style: TextStyle(
-                                              fontFamily: 'Outfit',
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: c,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Expanded(
-                                            child: Container(
-                                              width: 24,
-                                              alignment: Alignment.bottomCenter,
-                                              decoration: BoxDecoration(
-                                                color: c.withValues(alpha: 0.12),
-                                                borderRadius: BorderRadius.circular(8),
-                                              ),
-                                              child: TweenAnimationBuilder<double>(
-                                                tween: Tween(begin: 0, end: ratio),
-                                                duration: Duration(milliseconds: 550 + (idx * 60).clamp(0, 400)),
-                                                curve: Curves.easeOutCubic,
-                                                builder: (ctx, animVal, _) => FractionallySizedBox(
-                                                  heightFactor: animVal > 0 ? animVal.clamp(0.06, 1.0) : 0.0,
-                                                  widthFactor: 1,
+                                    return MouseRegion(
+                                      onEnter: (_) => setState(() => _activeChartSender = item.key),
+                                      child: GestureDetector(
+                                        onTap: () => setState(() => _activeChartSender = item.key),
+                                        child: AnimatedScale(
+                                          scale: isSelected ? 1.07 : 1.0,
+                                          duration: const Duration(milliseconds: 160),
+                                          curve: Curves.easeOutCubic,
+                                          child: SizedBox(
+                                            width: 56,
+                                            child: Column(
+                                              mainAxisAlignment: MainAxisAlignment.end,
+                                              children: [
+                                                Text(
+                                                  '${item.value}',
+                                                  style: TextStyle(
+                                                    fontFamily: 'Outfit',
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: c,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Expanded(
                                                   child: Container(
+                                                    width: 26,
+                                                    alignment: Alignment.bottomCenter,
                                                     decoration: BoxDecoration(
-                                                      gradient: LinearGradient(
-                                                        colors: [c, c.withValues(alpha: 0.7)],
-                                                        begin: Alignment.topCenter,
-                                                        end: Alignment.bottomCenter,
+                                                      color: c.withValues(alpha: 0.12),
+                                                      borderRadius: BorderRadius.circular(9),
+                                                      border: isSelected
+                                                          ? Border.all(color: c, width: 1.5)
+                                                          : null,
+                                                    ),
+                                                    child: TweenAnimationBuilder<double>(
+                                                      tween: Tween(begin: 0, end: ratio),
+                                                      duration: const Duration(milliseconds: 420),
+                                                      curve: Curves.easeOutCubic,
+                                                      builder: (ctx, animVal, _) => FractionallySizedBox(
+                                                        heightFactor: animVal > 0 ? animVal.clamp(0.06, 1.0) : 0.0,
+                                                        widthFactor: 1,
+                                                        child: Container(
+                                                          decoration: BoxDecoration(
+                                                            gradient: LinearGradient(
+                                                              colors: [c, c.withValues(alpha: 0.72)],
+                                                              begin: Alignment.topCenter,
+                                                              end: Alignment.bottomCenter,
+                                                            ),
+                                                            borderRadius: BorderRadius.circular(8),
+                                                          ),
+                                                        ),
                                                       ),
-                                                      borderRadius: BorderRadius.circular(8),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  shortName,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontFamily: 'Inter',
+                                                    fontSize: 10,
+                                                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                                                    color: isSelected ? c : AppTheme.textSecondary(context),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            shortName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              fontSize: 10,
-                                              color: AppTheme.textSecondary(context),
-                                            ),
-                                          ),
-                                        ],
+                                        ),
                                       ),
                                     );
                                   },
@@ -583,11 +687,11 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                               ),
                             ],
                           ),
-                        ).animate().fade(duration: 360.ms),
+                        ),
                       ),
                     ),
 
-                  // ── Per-account cards ────────────────────────────────────
+                  // ── Hoverable Per-Account Quota Cards ────────────────────
                   entries.isEmpty
                       ? SliverFillRemaining(
                           hasScrollBody: false,
@@ -615,153 +719,14 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                               (context, index) {
                                 final sender = entries[index].key;
                                 final count = entries[index].value;
-                                final double progress = (count / _dailyCap).clamp(0.0, 1.0);
-                                final bool limitReached = !isAllDays && count >= _dailyCap;
-                                final color = _colorFor(count);
-
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: GlassContainer(
-                                    borderRadius: 20,
-                                    blurSigma: 12,
-                                    color: AppTheme.cardBg(context).withValues(alpha: 0.88),
-                                    borderColor: limitReached
-                                        ? AppTheme.errorRed.withValues(alpha: 0.35)
-                                        : AppTheme.border(context),
-                                    padding: const EdgeInsets.all(16),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              width: 42,
-                                              height: 42,
-                                              decoration: BoxDecoration(
-                                                gradient: LinearGradient(
-                                                  colors: [color, color.withValues(alpha: 0.6)],
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                ),
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: Center(
-                                                child: Text(
-                                                  sender.isNotEmpty ? sender[0].toUpperCase() : '?',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontWeight: FontWeight.w800,
-                                                    fontSize: 17,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    sender,
-                                                    style: TextStyle(
-                                                      fontFamily: 'Outfit',
-                                                      fontWeight: FontWeight.w600,
-                                                      fontSize: 14,
-                                                      color: AppTheme.textPrimary(context),
-                                                    ),
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                  ),
-                                                  const SizedBox(height: 2),
-                                                  Text(
-                                                    limitReached
-                                                        ? 'Daily Limit Reached'
-                                                        : (isAllDays ? 'Total across saved days' : 'Daily quota'),
-                                                    style: TextStyle(
-                                                      fontFamily: 'Inter',
-                                                      fontSize: 12,
-                                                      color: limitReached
-                                                          ? AppTheme.errorRed
-                                                          : AppTheme.textSecondary(context),
-                                                      fontWeight: limitReached ? FontWeight.w600 : FontWeight.normal,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                              decoration: BoxDecoration(
-                                                color: color.withValues(alpha: 0.12),
-                                                borderRadius: BorderRadius.circular(20),
-                                                border: Border.all(color: color.withValues(alpha: 0.3)),
-                                              ),
-                                              child: Text(
-                                                isAllDays ? '$count sent' : '$count / $_dailyCap',
-                                                style: TextStyle(
-                                                  fontFamily: 'Outfit',
-                                                  fontWeight: FontWeight.w800,
-                                                  fontSize: 15,
-                                                  color: color,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        if (!isAllDays) ...[
-                                          const SizedBox(height: 12),
-                                          LayoutBuilder(
-                                            builder: (context, constraints) => Stack(
-                                              children: [
-                                                Container(
-                                                  height: 10,
-                                                  decoration: BoxDecoration(
-                                                    color: color.withValues(alpha: 0.12),
-                                                    borderRadius: BorderRadius.circular(8),
-                                                  ),
-                                                ),
-                                                AnimatedContainer(
-                                                  duration: const Duration(milliseconds: 600),
-                                                  curve: Curves.easeOutCubic,
-                                                  height: 10,
-                                                  width: constraints.maxWidth * progress,
-                                                  decoration: BoxDecoration(
-                                                    gradient: LinearGradient(
-                                                      colors: [color, color.withValues(alpha: 0.7)],
-                                                    ),
-                                                    borderRadius: BorderRadius.circular(8),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Row(
-                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              Text(
-                                                '${(progress * 100).toStringAsFixed(0)}% used',
-                                                style: TextStyle(
-                                                  fontFamily: 'Inter',
-                                                  fontSize: 11,
-                                                  color: color,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              Text(
-                                                '${math.max(0, _dailyCap - count)} remaining',
-                                                style: TextStyle(
-                                                  fontFamily: 'Inter',
-                                                  fontSize: 11,
-                                                  color: AppTheme.textSecondary(context),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                  ).animate().fade(duration: 320.ms, delay: (index * 45).ms),
+                                return _HoverableQuotaCard(
+                                  sender: sender,
+                                  count: count,
+                                  dailyCap: _dailyCap,
+                                  isAllDays: isAllDays,
+                                  color: _colorFor(count),
+                                  selected: _activeChartSender == sender,
+                                  onTap: () => setState(() => _activeChartSender = sender),
                                 );
                               },
                               childCount: entries.length,
@@ -786,7 +751,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Every sender has a 50/day limit. Daily snapshots are saved locally and reset at 12:00 AM.',
+                                'Every sender has a 50/day cap. Daily counts reset at 12:00 AM.',
                                 style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 12,
@@ -803,6 +768,42 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _legendFilter(String filterKey, String label, Color color) {
+    final active = _statusFilter == filterKey;
+    return GestureDetector(
+      onTap: () => setState(() => _statusFilter = active ? 'All' : filterKey),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: active ? color.withValues(alpha: 0.16) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: active ? color : Colors.transparent),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? color : AppTheme.textSecondary(context),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -824,6 +825,196 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       );
 }
 
+class _HoverableQuotaCard extends StatefulWidget {
+  final String sender;
+  final int count;
+  final int dailyCap;
+  final bool isAllDays;
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _HoverableQuotaCard({
+    required this.sender,
+    required this.count,
+    required this.dailyCap,
+    required this.isAllDays,
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_HoverableQuotaCard> createState() => _HoverableQuotaCardState();
+}
+
+class _HoverableQuotaCardState extends State<_HoverableQuotaCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (widget.count / widget.dailyCap).clamp(0.0, 1.0);
+    final limitReached = !widget.isAllDays && widget.count >= widget.dailyCap;
+    final active = _hovered || widget.selected;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _hovered = true),
+          onTapUp: (_) {
+            setState(() => _hovered = false);
+            widget.onTap();
+          },
+          onTapCancel: () => setState(() => _hovered = false),
+          child: AnimatedScale(
+            scale: active ? 1.015 : 1.0,
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOutCubic,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(context),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: active
+                      ? widget.color.withValues(alpha: 0.65)
+                      : (limitReached
+                          ? AppTheme.errorRed.withValues(alpha: 0.35)
+                          : AppTheme.border(context)),
+                  width: active ? 1.5 : 1,
+                ),
+                boxShadow: active
+                    ? [
+                        BoxShadow(
+                          color: widget.color.withValues(alpha: 0.14),
+                          blurRadius: 14,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [widget.color, widget.color.withValues(alpha: 0.65)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: Text(
+                            widget.sender.isNotEmpty ? widget.sender[0].toUpperCase() : '?',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.sender,
+                              style: TextStyle(
+                                fontFamily: 'Outfit',
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                                color: AppTheme.textPrimary(context),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              limitReached
+                                  ? 'Daily Limit Reached'
+                                  : (widget.isAllDays
+                                      ? 'Total across saved days'
+                                      : '${math.max(0, widget.dailyCap - widget.count)} remaining today'),
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 11,
+                                color: limitReached
+                                    ? AppTheme.errorRed
+                                    : AppTheme.textSecondary(context),
+                                fontWeight: limitReached ? FontWeight.w600 : FontWeight.normal,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: widget.color.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: widget.color.withValues(alpha: 0.3)),
+                        ),
+                        child: Text(
+                          widget.isAllDays ? '${widget.count} sent' : '${widget.count} / ${widget.dailyCap}',
+                          style: TextStyle(
+                            fontFamily: 'Outfit',
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13,
+                            color: widget.color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!widget.isAllDays) ...[
+                    const SizedBox(height: 10),
+                    LayoutBuilder(
+                      builder: (context, constraints) => Stack(
+                        children: [
+                          Container(
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: widget.color.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 420),
+                            curve: Curves.easeOutCubic,
+                            height: 8,
+                            width: constraints.maxWidth * progress,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [widget.color, widget.color.withValues(alpha: 0.72)],
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CapacityRingPainter extends CustomPainter {
   final double progress;
   const _CapacityRingPainter({required this.progress});
@@ -832,7 +1023,7 @@ class _CapacityRingPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = (math.min(size.width, size.height) - 10) / 2;
-    const stroke = 8.0;
+    const stroke = 7.0;
 
     final trackPaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.22)
@@ -846,17 +1037,16 @@ class _CapacityRingPainter extends CustomPainter {
       ..strokeWidth = stroke;
 
     canvas.drawCircle(center, radius, trackPaint);
-    if (progress > 0) {
-      canvas.drawArc(
-        Rect.fromCircle(center: center, radius: radius),
-        -math.pi / 2,
-        2 * math.pi * progress,
-        false,
-        fillPaint,
-      );
-    }
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: radius),
+      -math.pi / 2,
+      2 * math.pi * progress,
+      false,
+      fillPaint,
+    );
   }
 
   @override
-  bool shouldRepaint(_CapacityRingPainter old) => old.progress != progress;
+  bool shouldRepaint(covariant _CapacityRingPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }

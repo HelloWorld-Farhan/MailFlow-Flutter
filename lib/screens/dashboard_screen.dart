@@ -1125,21 +1125,40 @@ class _DashboardScreenState extends State<DashboardScreen>
           // Email list (supports horizontal swipe between Ongoing / Completed / Drafts)
           SliverToBoxAdapter(
             child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
+              duration: const Duration(milliseconds: 220),
               switchInCurve: Curves.easeOutCubic,
               switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                alignment: Alignment.topCenter,
+                children: [
+                  ...previousChildren,
+                  if (currentChild != null) currentChild,
+                ],
+              ),
               transitionBuilder: (child, anim) {
-                final beginOffset = Offset(_tabSlideDir * 0.14, 0);
-                return FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
-                    child: child,
+                final beginOffset = Offset(_tabSlideDir * 0.12, 0);
+                return AnimatedBuilder(
+                  animation: anim,
+                  child: FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
+                      child: child,
+                    ),
                   ),
+                  builder: (ctx, built) {
+                    final sigma = (1.0 - anim.value) * 3.0;
+                    if (sigma <= 0.08) return built!;
+                    return ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                      child: built,
+                    );
+                  },
                 );
               },
-              child: KeyedSubtree(
+              child: ConstrainedBox(
                 key: ValueKey<int>(_selectedTab),
+                constraints: const BoxConstraints(minHeight: 340),
                 child: _isLoading && _selectedTab != 2
                     ? const Padding(
                         padding: EdgeInsets.symmetric(vertical: 80),
@@ -1147,7 +1166,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       )
                     : displayedList.isEmpty
                         ? Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 56),
+                            padding: const EdgeInsets.symmetric(vertical: 40),
                             child: _selectedTab == 2
                                 ? Center(
                                     child: Text(
