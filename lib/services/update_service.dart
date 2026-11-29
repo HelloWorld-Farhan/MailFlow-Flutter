@@ -15,6 +15,8 @@ class UpdateDownloadSnapshot {
   final double progress;
   final int receivedBytes;
   final int totalBytes;
+  final double bytesPerSecond;
+  final int? etaSeconds;
   final String? version;
   final String? errorMessage;
   final String? filePath;
@@ -24,6 +26,8 @@ class UpdateDownloadSnapshot {
     this.progress = 0.0,
     this.receivedBytes = 0,
     this.totalBytes = 0,
+    this.bytesPerSecond = 0.0,
+    this.etaSeconds,
     this.version,
     this.errorMessage,
     this.filePath,
@@ -138,7 +142,7 @@ class UpdateService {
   static const String _repoOwner = 'HelloWorld-Farhan';
   static const String _repoName = 'MailFlow-Flutter';
   static const String _releasesListUrl =
-      'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=25';
+      'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=50';
   static const String _latestReleaseUrl =
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
   static const String _webLatestReleaseUrl =
@@ -169,13 +173,18 @@ class UpdateService {
     };
 
     try {
-      final listRes = await http
-          .get(Uri.parse(_releasesListUrl), headers: headers)
-          .timeout(const Duration(seconds: 15));
+      final (listRes, latestRes) = await (
+        http.get(Uri.parse(_releasesListUrl), headers: headers).timeout(const Duration(seconds: 15)),
+        http.get(Uri.parse(_latestReleaseUrl), headers: headers).timeout(const Duration(seconds: 15)),
+      ).wait;
 
+      ReleaseInfo? best;
+      if (latestRes.statusCode == 200) {
+        final latest = ReleaseInfo.fromJson(jsonDecode(latestRes.body));
+        if (latest.platformDownloadUrl != null) best = latest;
+      }
       if (listRes.statusCode == 200) {
         final rawList = jsonDecode(listRes.body) as List<dynamic>;
-        ReleaseInfo? best;
         for (final item in rawList) {
           final map = item as Map<String, dynamic>;
           if (map['draft'] == true || map['prerelease'] == true) continue;
@@ -185,21 +194,19 @@ class UpdateService {
             best = candidate;
           }
         }
-        if (best != null) {
-          final out = UpdateCheckResult(
-            hasUpdate: isNewerVersion(best.version, currentVersion),
-            currentVersion: currentVersion,
-            latestRelease: best,
-          );
-          _cachedResult = out;
-          _cachedAt = DateTime.now();
-          return out;
-        }
+      }
+      if (best != null) {
+        final out = UpdateCheckResult(
+          hasUpdate: isNewerVersion(best.version, currentVersion),
+          currentVersion: currentVersion,
+          latestRelease: best,
+        );
+        _cachedResult = out;
+        _cachedAt = DateTime.now();
+        return out;
       }
 
-      final response = await http
-          .get(Uri.parse(_latestReleaseUrl), headers: headers)
-          .timeout(const Duration(seconds: 15));
+      final response = latestRes;
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -348,48 +355,78 @@ class UpdateService {
     );
 
     final client = http.Client();
+    DateTime lastUiAt = DateTime.now();
     DateTime lastNotifAt = DateTime.fromMillisecondsSinceEpoch(0);
     int lastNotifPct = -1;
+    double smoothedSpeed = 0.0;
 
     try {
       await ensureInstallPermission();
-
-      final request = http.Request('GET', Uri.parse(downloadUrl));
-      request.headers['User-Agent'] = 'MailFlow-Updater';
-      final response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw Exception('Download failed with status ${response.statusCode}');
-      }
 
       final isWindows = !kIsWeb && Platform.isWindows;
       final isMacOs = !kIsWeb && Platform.isMacOS;
       final fileName = isWindows
           ? 'MailFlow-Windows-Setup.exe'
           : (isMacOs ? 'MailFlow-macOS.dmg' : 'MailFlow-update.apk');
-      final totalBytes = response.contentLength ?? 0;
       final tempDir = await getTemporaryDirectory();
       final saveFile = File('${tempDir.path}/$fileName');
-      if (await saveFile.exists()) await saveFile.delete();
+      final partFile = File('${saveFile.path}.part');
+      int existingBytes = await partFile.exists() ? await partFile.length() : 0;
 
-      final sink = saveFile.openWrite();
-      int receivedBytes = 0;
+      final request = http.Request('GET', Uri.parse(downloadUrl));
+      request.headers['User-Agent'] = 'MailFlow-Updater';
+      request.headers['Accept-Encoding'] = 'identity';
+      if (existingBytes > 0) {
+        request.headers['Range'] = 'bytes=$existingBytes-';
+      }
+      final response = await client.send(request);
+      if (response.statusCode != 200 && response.statusCode != 206) {
+        throw Exception('Download failed with status ${response.statusCode}');
+      }
+
+      final isResumed = response.statusCode == 206 && existingBytes > 0;
+      if (!isResumed) existingBytes = 0;
+      final contentLen = response.contentLength ?? 0;
+      final totalBytes = contentLen > 0 ? existingBytes + contentLen : 0;
+
+      final sink = partFile.openWrite(mode: isResumed ? FileMode.append : FileMode.write);
+      int receivedBytes = existingBytes;
+      int windowBytes = 0;
+      DateTime windowStart = DateTime.now();
 
       await for (final chunk in response.stream) {
         sink.add(chunk);
         receivedBytes += chunk.length;
+        windowBytes += chunk.length;
+        final now = DateTime.now();
+        final elapsedMs = now.difference(windowStart).inMilliseconds;
+        if (elapsedMs >= 350) {
+          final instantBps = windowBytes / (elapsedMs / 1000.0);
+          smoothedSpeed = smoothedSpeed == 0.0 ? instantBps : (smoothedSpeed * 0.65 + instantBps * 0.35);
+          windowBytes = 0;
+          windowStart = now;
+        }
+
         final progress = totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
         final pct = (progress * 100).round();
+        final etaSec = (smoothedSpeed > 1024 && totalBytes > receivedBytes)
+            ? ((totalBytes - receivedBytes) / smoothedSpeed).ceil()
+            : null;
 
-        downloadNotifier.value = UpdateDownloadSnapshot(
-          status: UpdateDownloadStatus.downloading,
-          progress: progress,
-          receivedBytes: receivedBytes,
-          totalBytes: totalBytes,
-          version: version,
-          filePath: saveFile.path,
-        );
+        if (now.difference(lastUiAt).inMilliseconds >= 120 || receivedBytes == totalBytes) {
+          lastUiAt = now;
+          downloadNotifier.value = UpdateDownloadSnapshot(
+            status: UpdateDownloadStatus.downloading,
+            progress: progress,
+            receivedBytes: receivedBytes,
+            totalBytes: totalBytes,
+            bytesPerSecond: smoothedSpeed,
+            etaSeconds: etaSec,
+            version: version,
+            filePath: saveFile.path,
+          );
+        }
 
-        final now = DateTime.now();
         if (pct != lastNotifPct &&
             (pct - lastNotifPct >= 2 || now.difference(lastNotifAt).inMilliseconds >= 400)) {
           lastNotifPct = pct;
@@ -407,6 +444,8 @@ class UpdateService {
 
       await sink.flush();
       await sink.close();
+      if (await saveFile.exists()) await saveFile.delete();
+      await partFile.rename(saveFile.path);
 
       if (!isWindows && !isMacOs && Platform.isAndroid) {
         final size = await saveFile.length();

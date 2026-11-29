@@ -73,6 +73,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   CampaignNotificationEvent? _latestAlert;
   String _currentVersion = '1.0.0';
   bool _hasUpdate = false;
+  bool _isCheckingUpdate = false;
+  bool _showUpdateCheckTick = false;
   String? _latestVersion;
   bool _bannerDismissed = false;
 
@@ -179,6 +181,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Future<void> _initVersionAndCheckUpdate() async {
     _lastUpdateCheckAt = DateTime.now();
+    if (mounted) setState(() => _isCheckingUpdate = true);
     try {
       final info = await PackageInfo.fromPlatform();
       if (mounted) setState(() => _currentVersion = info.version);
@@ -190,6 +193,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (result.hasUpdate && result.latestRelease != null) {
       final ver = result.latestRelease!.version;
       setState(() {
+        _isCheckingUpdate = false;
+        _showUpdateCheckTick = false;
         _hasUpdate = true;
         _latestVersion = ver;
         _bannerDismissed = false;
@@ -206,6 +211,18 @@ class _DashboardScreenState extends State<DashboardScreen>
         _lastPopupShownVersion = ver;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _showUpdatePopup(result: result);
+        });
+      }
+    } else {
+      final upToDate = result.errorMessage == null;
+      setState(() {
+        _isCheckingUpdate = false;
+        _hasUpdate = false;
+        _showUpdateCheckTick = upToDate;
+      });
+      if (upToDate) {
+        Future.delayed(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _showUpdateCheckTick = false);
         });
       }
     }
@@ -719,10 +736,42 @@ class _DashboardScreenState extends State<DashboardScreen>
                 alignment: Alignment.topRight,
                 children: [
                   IconButton(
-                    icon: Icon(Icons.system_update_alt_rounded,
-                        color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue, size: 22),
                     tooltip: 'Check for Updates',
                     onPressed: () => _showUpdatePopup(),
+                    icon: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: _isCheckingUpdate
+                          ? Icon(
+                              Icons.arrow_downward_rounded,
+                              key: const ValueKey('upd_checking'),
+                              color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
+                              size: 22,
+                            )
+                              .animate(onPlay: (c) => c.repeat(reverse: true))
+                              .moveY(begin: -3, end: 3, duration: 480.ms, curve: Curves.easeInOut)
+                          : _showUpdateCheckTick
+                              ? const Icon(
+                                  Icons.check_circle_rounded,
+                                  key: ValueKey('upd_tick'),
+                                  color: AppTheme.successGreen,
+                                  size: 22,
+                                )
+                              : _hasUpdate
+                                  ? Icon(
+                                      Icons.download_rounded,
+                                      key: const ValueKey('upd_avail'),
+                                      color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
+                                      size: 22,
+                                    )
+                                      .animate(onPlay: (c) => c.repeat(reverse: true))
+                                      .moveY(begin: -3, end: 3, duration: 550.ms, curve: Curves.easeInOut)
+                                  : Icon(
+                                      Icons.system_update_alt_rounded,
+                                      key: const ValueKey('upd_idle'),
+                                      color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
+                                      size: 22,
+                                    ),
+                    ),
                   ),
                   if (_hasUpdate)
                     Positioned(
@@ -1156,24 +1205,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ],
               ),
               transitionBuilder: (child, anim) {
-                final beginOffset = Offset(_tabSlideDir * 0.12, 0);
-                return AnimatedBuilder(
-                  animation: anim,
-                  child: FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
-                      child: child,
-                    ),
+                final beginOffset = Offset(_tabSlideDir * 0.07, 0);
+                return FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
+                    child: child,
                   ),
-                  builder: (ctx, built) {
-                    final sigma = (1.0 - anim.value) * 3.0;
-                    if (sigma <= 0.08) return built!;
-                    return ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                      child: built,
-                    );
-                  },
                 );
               },
               child: ConstrainedBox(
@@ -4799,6 +4837,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
                         child: _DateFieldWithQuickButtons(
                           controller: _dateController,
                           allowWeekend: _sendType == 'Single',
+                          onTodayPicked: () {
+                            if (DateTime.now().hour >= 12 && _isAm) {
+                              setState(() => _isAm = false);
+                            }
+                          },
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -4897,9 +4940,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
 class _DateFieldWithQuickButtons extends StatelessWidget {
   final TextEditingController controller;
   final bool allowWeekend;
+  final VoidCallback? onTodayPicked;
   const _DateFieldWithQuickButtons({
     required this.controller,
     this.allowWeekend = true,
+    this.onTodayPicked,
   });
 
   static String _formatDate(DateTime dt) => DateHelpers.formatDmy(dt);
@@ -4919,12 +4964,13 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
         final isTodaySelected = trimmed == todayStr;
         final isTomorrowSelected = trimmed == tomorrowStr;
 
-        void selectDate(String dmy) {
+        void selectDate(String dmy, {bool isToday = false}) {
           FocusManager.instance.primaryFocus?.unfocus();
           controller.value = TextEditingValue(
             text: dmy,
             selection: TextSelection.collapsed(offset: dmy.length),
           );
+          if (isToday) onTodayPicked?.call();
         }
 
         final todayIsWeekend = DateHelpers.isWeekendDmy(todayStr);
@@ -4958,7 +5004,7 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                     isSelected: isTodaySelected && !todayDisabled,
                     isDisabled: todayDisabled,
                     accent: accent,
-                    onTap: todayDisabled ? null : () => selectDate(todayStr),
+                    onTap: todayDisabled ? null : () => selectDate(todayStr, isToday: true),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -5256,7 +5302,15 @@ class _ResendModalState extends State<_ResendModal> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: _DateFieldWithQuickButtons(controller: _dateController),
+                      child: _DateFieldWithQuickButtons(
+                        controller: _dateController,
+                        allowWeekend: widget.email.type == 'Single',
+                        onTodayPicked: () {
+                          if (DateTime.now().hour >= 12 && _isAm) {
+                            setState(() => _isAm = false);
+                          }
+                        },
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(

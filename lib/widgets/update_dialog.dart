@@ -57,6 +57,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
   double _downloadProgress = 0.0;
   int _receivedBytes = 0;
   int _totalBytes = 0;
+  double _bytesPerSecond = 0.0;
+  int? _etaSeconds;
+  bool _wasDownloadError = false;
   String? _errorMessage;
 
   @override
@@ -92,24 +95,30 @@ class _UpdateDialogState extends State<UpdateDialog> {
           break;
         case UpdateDownloadStatus.downloading:
           _state = _UpdateState.downloading;
+          _wasDownloadError = false;
           _downloadProgress = dl.progress;
           _receivedBytes = dl.receivedBytes;
           _totalBytes = dl.totalBytes;
+          _bytesPerSecond = dl.bytesPerSecond;
+          _etaSeconds = dl.etaSeconds;
         case UpdateDownloadStatus.installing:
           _state = _UpdateState.installing;
+          _wasDownloadError = false;
           _downloadProgress = 1.0;
           _receivedBytes = dl.receivedBytes;
           _totalBytes = dl.totalBytes;
         case UpdateDownloadStatus.error:
           _state = _UpdateState.error;
+          _wasDownloadError = true;
           _errorMessage = dl.errorMessage ?? 'Update download failed.';
       }
     });
   }
 
-  Future<void> _runCheck({bool forceRefresh = false}) async {
+  Future<void> _runCheck({bool forceRefresh = true}) async {
     setState(() {
       _state = _UpdateState.checking;
+      _wasDownloadError = false;
       _errorMessage = null;
     });
 
@@ -118,7 +127,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
     setState(() {
       _checkResult = result;
-      if (result.errorMessage != null && result.latestRelease == null) {
+      if (result.errorMessage != null) {
         _state = _UpdateState.error;
         _errorMessage = result.errorMessage;
       } else if (result.hasUpdate && result.latestRelease != null) {
@@ -433,13 +442,37 @@ class _UpdateDialogState extends State<UpdateDialog> {
               ),
             ),
             const SizedBox(height: 10),
-            Text(
-              '${_formatBytes(_receivedBytes)} / ${_formatBytes(_totalBytes)}',
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 12,
-                color: AppTheme.textSecondary(context),
-              ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${_formatBytes(_receivedBytes)} / ${_formatBytes(_totalBytes)}',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    color: AppTheme.textSecondary(context),
+                  ),
+                ),
+                Text(
+                  () {
+                    final speedStr = _bytesPerSecond >= 1024 * 1024
+                        ? '${(_bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+                        : (_bytesPerSecond >= 1024
+                            ? '${(_bytesPerSecond / 1024).toStringAsFixed(0)} KB/s'
+                            : 'Starting...');
+                    final eta = _etaSeconds;
+                    if (eta == null || eta <= 0) return speedStr;
+                    final etaStr = eta >= 60 ? '${eta ~/ 60}m ${eta % 60}s left' : '${eta}s left';
+                    return '$speedStr • $etaStr';
+                  }(),
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.primaryBlue,
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 16),
           ],
@@ -678,8 +711,51 @@ class _UpdateDialogState extends State<UpdateDialog> {
         );
 
       case _UpdateState.error:
+        if (_wasDownloadError && _checkResult?.latestRelease?.platformDownloadUrl != null) {
+          return Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    side: BorderSide(color: AppTheme.border(context)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: Text(
+                    'Later',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary(context),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: ElevatedButton.icon(
+                  onPressed: _startDownload,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                  label: const Text(
+                    'Resume Download',
+                    style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
         return ElevatedButton.icon(
-          onPressed: _runCheck,
+          onPressed: () => _runCheck(forceRefresh: true),
           style: ElevatedButton.styleFrom(
             backgroundColor: AppTheme.primaryBlue,
             foregroundColor: Colors.white,

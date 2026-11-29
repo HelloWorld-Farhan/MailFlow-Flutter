@@ -314,28 +314,62 @@ class BackendService {
     if (localSenders.isEmpty) return {};
 
     final now = DateTime.now();
+    final todayDmy = DateHelpers.todayDmy();
+    final todayUtcIso = now.toUtc().toIso8601String().substring(0, 10);
     final localMidnightUtcIso =
         DateTime(now.year, now.month, now.day).toUtc().toIso8601String();
     final inFilter = localSenders.map((s) => '"${s.replaceAll('"', '')}"').join(',');
-    final uri = Uri.parse(
+    final jobsUri = Uri.parse(
       '${AppConfig.supabaseUrl}/rest/v1/email_jobs'
       '?select=sender_email'
       '&status=eq.sent'
       '&sent_at=gte.${Uri.encodeComponent(localMidnightUtcIso)}'
       '&sender_email=in.(${Uri.encodeComponent(inFilter)})',
     );
-    final res = await _client.get(uri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15));
-    if (res.statusCode != 200) {
-      throw Exception('Failed to load daily usage (${res.statusCode}): ${res.body}');
+    final usageUri = Uri.parse(
+      '${AppConfig.supabaseUrl}/rest/v1/daily_usage'
+      '?select=sender_email,sent_count'
+      '&usage_date=eq.$todayUtcIso'
+      '&sender_email=in.(${Uri.encodeComponent(inFilter)})',
+    );
+
+    final (jobsRes, usageRes, localHistory) = await (
+      _client.get(jobsUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15)),
+      _client.get(usageUri, headers: _supabaseHeaders).timeout(const Duration(seconds: 15)).catchError((_) => http.Response('[]', 200)),
+      StorageService.getDailyLimitsHistory(),
+    ).wait;
+
+    if (jobsRes.statusCode != 200) {
+      throw Exception('Failed to load daily usage (${jobsRes.statusCode}): ${jobsRes.body}');
     }
-    final rows = jsonDecode(res.body) as List<dynamic>;
     final result = <String, int>{for (final s in localSenders) s: 0};
-    for (final item in rows) {
+    for (final item in jsonDecode(jobsRes.body) as List<dynamic>) {
       final map = item as Map<String, dynamic>;
       final sender = (map['sender_email'] ?? '').toString().trim().toLowerCase();
       if (sender.isNotEmpty) {
         result[sender] = (result[sender] ?? 0) + 1;
       }
+    }
+    if (usageRes.statusCode == 200) {
+      for (final item in jsonDecode(usageRes.body) as List<dynamic>) {
+        final map = item as Map<String, dynamic>;
+        final sender = (map['sender_email'] ?? '').toString().trim().toLowerCase();
+        final cnt = (map['sent_count'] as num?)?.toInt() ?? 0;
+        if (sender.isNotEmpty && cnt > (result[sender] ?? 0)) {
+          result[sender] = cnt;
+        }
+      }
+    }
+    // Preserve today's locally recorded max so deleting a completed campaign never resets today's quota.
+    final localToday = localHistory[todayDmy] ?? const {};
+    for (final e in localToday.entries) {
+      final key = e.key.trim().toLowerCase();
+      if (result.containsKey(key) && e.value > (result[key] ?? 0)) {
+        result[key] = e.value;
+      }
+    }
+    if (result.isNotEmpty) {
+      await StorageService.saveDailyLimitsSnapshot(todayDmy, result);
     }
     return result;
   }
