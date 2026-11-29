@@ -11,6 +11,32 @@ import 'storage_service.dart';
 
 enum CloudStatus { connecting, connected, offline }
 
+class MultiDayPlanItem {
+  final String email;
+  final DateTime sendAt;
+  final String status;
+
+  const MultiDayPlanItem({
+    required this.email,
+    required this.sendAt,
+    this.status = 'pending',
+  });
+}
+
+class MultiDayPlanDay {
+  final int dayNumber;
+  final String dateDmy;
+  final List<MultiDayPlanItem> items;
+
+  const MultiDayPlanDay({
+    required this.dayNumber,
+    required this.dateDmy,
+    required this.items,
+  });
+
+  int get sentCount => items.where((i) => i.status == 'sent').length;
+}
+
 /// Client for MailFlow Cloudflare Worker API, Supabase REST, and Supabase Realtime.
 class BackendService {
   static final http.Client _client = http.Client();
@@ -66,6 +92,8 @@ class BackendService {
       req = _client.get(uri, headers: _workerHeaders);
     } else if (method == 'DELETE') {
       req = _client.delete(uri, headers: _workerHeaders);
+    } else if (method == 'PATCH') {
+      req = _client.patch(uri, headers: _workerHeaders, body: encoded);
     } else {
       req = _client.post(uri, headers: _workerHeaders, body: encoded);
     }
@@ -180,6 +208,30 @@ class BackendService {
 
   static Future<void> pauseCampaign(String id) async {
     await _sendWorkerRequest('POST', '/campaigns/$id/pause', errorLabel: 'Pause failed');
+    _changesController.add(null);
+  }
+
+  /// Updates a paused/scheduled campaign's metadata & remaining jobs without losing sent progress.
+  static Future<void> updatePausedCampaign(ScheduledEmail email) async {
+    final startLocal = parseScheduleDateTime(email.scheduledDate, email.scheduledTime) ?? DateTime.now();
+    await _sendWorkerRequest(
+      'PATCH',
+      '/campaigns/${email.id}',
+      body: {
+        'scheduleName': email.scheduleName,
+        'subject': email.subject,
+        'body': email.body,
+        'scheduledDate': email.scheduledDate,
+        'scheduledTime': email.scheduledTime,
+        'startAtIso': startLocal.toUtc().toIso8601String(),
+        'dailyLimit': email.dailyLimit > 0 ? email.dailyLimit : 40,
+        'delayMinutes': email.delayMinutes,
+        'forceWeekend': email.forceWeekend,
+        'timezoneOffsetMinutes': startLocal.timeZoneOffset.inMinutes,
+      },
+      timeout: const Duration(seconds: 30),
+      errorLabel: 'Update failed',
+    );
     _changesController.add(null);
   }
 
@@ -339,6 +391,71 @@ class BackendService {
       }
     }
     return out;
+  }
+
+  /// Builds a day-by-day schedule breakdown for multi-day PDF campaigns, either from
+  /// live `recipientSendTimes` (when already scheduled) or simulated with `reservedByDate`.
+  static List<MultiDayPlanDay> buildMultiDayPlan(
+    ScheduledEmail email, {
+    Map<String, int> reservedByDate = const {},
+    int maxDailyPerSender = 50,
+  }) {
+    if (email.recipientSendTimes.isNotEmpty) {
+      final byDate = <String, List<MultiDayPlanItem>>{};
+      for (final r in email.recipients) {
+        final dt = email.recipientSendTimes[r];
+        if (dt == null) continue;
+        final dmy = DateHelpers.formatDmy(dt);
+        byDate.putIfAbsent(dmy, () => []).add(
+              MultiDayPlanItem(
+                email: r,
+                sendAt: dt,
+                status: email.recipientStatuses[r] ?? 'pending',
+              ),
+            );
+      }
+      final sortedKeys = byDate.keys.toList()
+        ..sort((a, b) {
+          final da = DateHelpers.parseDmy(a);
+          final db = DateHelpers.parseDmy(b);
+          if (da == null || db == null) return a.compareTo(b);
+          return da.compareTo(db);
+        });
+      return [
+        for (int i = 0; i < sortedKeys.length; i++)
+          MultiDayPlanDay(
+            dayNumber: i + 1,
+            dateDmy: sortedKeys[i],
+            items: byDate[sortedKeys[i]]!..sort((x, y) => x.sendAt.compareTo(y.sendAt)),
+          ),
+      ];
+    }
+
+    final startDt = parseScheduleDateTime(email.scheduledDate, email.scheduledTime) ?? DateTime.now();
+    final dailyLimit = (email.dailyLimit > 0 ? email.dailyLimit : 40).clamp(1, maxDailyPerSender);
+    final delay = email.delayMinutes.clamp(0, 120);
+    var dayStart = startDt;
+    final days = <MultiDayPlanDay>[];
+    var idx = 0;
+    var dayNum = 1;
+
+    while (idx < email.recipients.length) {
+      final dmy = DateHelpers.formatDmy(dayStart);
+      final alreadyUsed = reservedByDate[dmy] ?? 0;
+      final cap = (maxDailyPerSender - alreadyUsed).clamp(0, dailyLimit);
+      final items = <MultiDayPlanItem>[];
+      for (int slot = 0; slot < cap && idx < email.recipients.length; slot++) {
+        final zeroDelayMin = delay == 0 ? (slot ~/ 15) : 0;
+        final sendAt = dayStart.add(Duration(minutes: slot * delay + zeroDelayMin));
+        items.add(MultiDayPlanItem(email: email.recipients[idx], sendAt: sendAt, status: 'pending'));
+        idx++;
+      }
+      if (items.isNotEmpty) {
+        days.add(MultiDayPlanDay(dayNumber: dayNum++, dateDmy: dmy, items: items));
+      }
+      dayStart = dayStart.add(const Duration(days: 1));
+    }
+    return days;
   }
 
   static ScheduledEmail _mapCampaignRow(Map<String, dynamic> row) {

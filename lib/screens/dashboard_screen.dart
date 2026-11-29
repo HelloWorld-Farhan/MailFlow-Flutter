@@ -25,6 +25,7 @@ import 'email_limit_screen.dart';
 import '../models/template_item.dart';
 import '../widgets/glass_widgets.dart';
 import '../widgets/html_preview_widget.dart';
+import '../widgets/multi_day_plan_dialog.dart';
 import '../widgets/update_dialog.dart';
 import '../services/update_service.dart';
 import '../services/notification_service.dart';
@@ -1590,8 +1591,18 @@ class _EmailCard extends StatelessWidget {
                             _ActionBtn(icon: Icons.replay_circle_filled_rounded, color: AppTheme.primaryBlue, onTap: onResend),
                             const SizedBox(width: 6),
                           ],
-                          if (!_isSuccess && !_isFailed) ...[
+                          if (!_isSuccess && !_isFailed && !_isActive) ...[
                             _ActionBtn(icon: Icons.edit_rounded, color: AppTheme.primaryBlue, onTap: onEdit),
+                            const SizedBox(width: 6),
+                          ],
+                          if ((item.type == 'PDF' || item.isMerged) &&
+                              item.dailyLimit > 0 &&
+                              item.recipients.length > item.dailyLimit) ...[
+                            _ActionBtn(
+                              icon: Icons.calendar_view_day_rounded,
+                              color: AppTheme.accentBlue,
+                              onTap: () => showMultiDayPlanDialog(context, email: item),
+                            ),
                             const SizedBox(width: 6),
                           ],
                           if (_isPausable && (_isActive || item.status == 'Scheduled')) ...[
@@ -2690,6 +2701,17 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                     highlighted: true,
                                     onTap: () => setState(() => _activePanel = 'recipients'),
                                   ),
+                                  if ((email.type == 'PDF' || email.isMerged) &&
+                                      email.dailyLimit > 0 &&
+                                      email.recipients.length > email.dailyLimit) ...[
+                                    const SizedBox(height: 10),
+                                    _panelTrigger(
+                                      icon: Icons.calendar_view_day_rounded,
+                                      label: 'Days Plan (${(email.recipients.length / email.dailyLimit).ceil()} days • ${email.dailyLimit}/day)',
+                                      highlighted: true,
+                                      onTap: () => showMultiDayPlanDialog(context, email: email),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -2876,6 +2898,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
   final List<TextEditingController> _pdfEmailControllers = [];
   bool _isPdfEmailEditing = false;
   int _currentSenderUsage = 0;
+  Map<String, int> _reservedByDate = {};
   bool _dateQuotaFull = false;
   bool _isSubmitting = false;
   bool _savedOrSubmitted = false;
@@ -3012,6 +3035,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
           : reservedOnSelected;
       if (mounted) {
         setState(() {
+          _reservedByDate = reservedByDate;
           _currentSenderUsage = usedOnSelected;
           _dateQuotaFull = usedOnSelected >= 50;
         });
@@ -3347,18 +3371,31 @@ class _ScheduleModalState extends State<_ScheduleModal>
     if (_sendType == 'PDF' && widget.editEmail == null) {
       final conflict = await _checkPdfConflict(newEmail);
       if (conflict != null && mounted) {
-        // Show resolution dialog â€” it will handle saving
+        // Show resolution dialog — it will handle saving
         _showConflictDialog(newEmail, conflict);
         return;
+      }
+      if (recipients.length > dailyLimit && mounted) {
+        final confirmed = await showMultiDayPlanDialog(
+          context,
+          email: newEmail,
+          reservedByDate: _reservedByDate,
+          isConfirmation: true,
+        );
+        if (confirmed != true) return;
       }
     }
 
     setState(() => _isSubmitting = true);
     try {
-      if (widget.editEmail != null && !widget.isDraft) {
-        await BackendService.deleteCampaign(widget.editEmail!.id);
+      if (widget.editEmail != null && !widget.isDraft && widget.editEmail!.status == 'Paused') {
+        await BackendService.updatePausedCampaign(newEmail);
+      } else {
+        if (widget.editEmail != null && !widget.isDraft) {
+          await BackendService.deleteCampaign(widget.editEmail!.id);
+        }
+        await BackendService.createCampaign(newEmail);
       }
-      await BackendService.createCampaign(newEmail);
       _savedOrSubmitted = true;
       await _clearSubmittedDrafts(newEmail.scheduleName ?? '');
       if (mounted) Navigator.pop(context);

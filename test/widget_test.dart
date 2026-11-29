@@ -484,4 +484,30 @@ void main() {
     );
     expect(mat.color, const Color(0xFF1F3A5F));
   });
+
+  test('BackendService.buildMultiDayPlan splits PDF recipients across days respecting reserved counts', () {
+    final email = ScheduledEmail(
+      id: 'pdf_1',
+      senderEmail: 'sender@gmail.com',
+      type: 'PDF',
+      recipients: List.generate(7, (i) => 'u$i@test.com'),
+      subject: 'Subj',
+      body: '<p>Hi</p>',
+      scheduledDate: '05/08/2026',
+      scheduledTime: '10:00 AM',
+      dailyLimit: 3,
+      delayMinutes: 2,
+    );
+    final plan = BackendService.buildMultiDayPlan(
+      email,
+      reservedByDate: {'06/08/2026': 50},
+    );
+    expect(plan.length, 3);
+    expect(plan[0].dateDmy, '05/08/2026');
+    expect(plan[0].items.length, 3);
+    expect(plan[1].dateDmy, '07/08/2026');
+    expect(plan[1].items.length, 3);
+    expect(plan[2].dateDmy, '08/08/2026');
+    expect(plan[2].items.length, 1);
+  });
 }
