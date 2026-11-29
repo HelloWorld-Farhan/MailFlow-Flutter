@@ -1666,7 +1666,7 @@ class _EmailCard extends StatelessWidget {
             ),
           ),
         ),
-      ).animate().fade(duration: 320.ms, delay: (index * 50).ms).blur(begin: const Offset(4, 4), end: Offset.zero, duration: 300.ms).slideX(begin: 0.04, end: 0),
+      ).animate().fade(duration: 240.ms, delay: (index * 30).ms).slideX(begin: 0.03, end: 0),
     );
   }
 }
@@ -5348,7 +5348,7 @@ class _ResendModalState extends State<_ResendModal> {
           ),
         ),
       ),
-    ).animate().blur(begin: const Offset(6, 6), end: Offset.zero, duration: 240.ms);
+    );
   }
 }
 

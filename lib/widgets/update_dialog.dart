@@ -201,7 +201,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
           ),
         ),
       ),
-    ).animate().blur(begin: const Offset(8, 8), end: Offset.zero, duration: 280.ms);
+    );
   }
 
   Widget _buildHeader() {
