@@ -507,7 +507,8 @@ void main() {
     expect(plan[0].items.length, 3);
     expect(plan[1].dateDmy, '07/08/2026');
     expect(plan[1].items.length, 3);
-    expect(plan[2].dateDmy, '08/08/2026');
+    // Skips Saturday 08/08/2026 and Sunday 09/08/2026 -> Monday 10/08/2026
+    expect(plan[2].dateDmy, '10/08/2026');
     expect(plan[2].items.length, 1);
   });
 }

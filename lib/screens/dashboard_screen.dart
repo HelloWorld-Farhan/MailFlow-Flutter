@@ -184,7 +184,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (mounted) setState(() => _currentVersion = info.version);
     } catch (_) {}
 
-    final result = await UpdateService.checkForUpdates();
+    final result = await UpdateService.checkForUpdates(forceRefresh: true);
     if (!mounted) return;
     _latestUpdateResult = result;
     if (result.hasUpdate && result.latestRelease != null) {
@@ -553,6 +553,26 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Future<void> _resumeEmail(ScheduledEmail email) async {
     if (_busyCampaignIds.contains(email.id)) return;
+    final now = DateTime.now();
+    final isTodayWeekend = now.weekday == DateTime.saturday || now.weekday == DateTime.sunday;
+    final editedDt = DateHelpers.parseScheduleDateTime(email.scheduledDate, email.scheduledTime);
+    final isEditedFutureWeekday =
+        editedDt.isAfter(now.add(const Duration(minutes: 1))) &&
+        editedDt.weekday != DateTime.saturday &&
+        editedDt.weekday != DateTime.sunday;
+    if (email.type != 'Single' && isTodayWeekend && !isEditedFutureWeekday) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Multiple & PDF schedules are paused on weekends (Sat/Sun) and cannot be resumed until Monday.',
+              style: TextStyle(fontFamily: 'Inter'),
+            ),
+          ),
+        );
+      }
+      return;
+    }
     setState(() => _busyCampaignIds.add(email.id));
     NotificationService.clearCampaignAlertState(email.id);
     final idx = _history.indexWhere((e) => e.id == email.id);
@@ -563,8 +583,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       });
     }
     try {
-      // testing: weekend sending enabled until user asks to restore weekday-only
-      await BackendService.resumeCampaign(email.id, forceWeekend: true);
+      await BackendService.resumeCampaign(email.id, forceWeekend: email.type == 'Single');
       await _loadHistory();
     } finally {
       if (mounted) setState(() => _busyCampaignIds.remove(email.id));
@@ -2996,6 +3015,23 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
   void _onSenderChanged() {
     _senderLookupDebounce?.cancel();
+    final typedDate = _dateController.text.trim();
+    final weekendBlocked = _sendType != 'Single' && DateHelpers.isWeekendDmy(typedDate);
+    if (weekendBlocked) {
+      if (mounted && (_dateMsg != 'Multiple & PDF schedules cannot run on Saturday or Sunday.' || !_isDateErr)) {
+        setState(() {
+          _dateMsg = 'Multiple & PDF schedules cannot run on Saturday or Sunday.';
+          _isDateErr = true;
+        });
+      }
+    } else if (_isDateErr && _dateMsg == 'Multiple & PDF schedules cannot run on Saturday or Sunday.') {
+      if (mounted) {
+        setState(() {
+          _dateMsg = null;
+          _isDateErr = false;
+        });
+      }
+    }
     final email = _senderController.text.trim().toLowerCase();
     final alreadyAuthed = email.isNotEmpty && _suggestedSenders.any((s) => s.toLowerCase() == email);
     if (alreadyAuthed && !_isAuthenticated && mounted) {
@@ -3270,6 +3306,10 @@ class _ScheduleModalState extends State<_ScheduleModal>
     final selectedDate = _dateController.text.trim().isEmpty
         ? DateHelpers.todayDmy()
         : _dateController.text.trim();
+    if (_sendType != 'Single' && DateHelpers.isWeekendDmy(selectedDate)) {
+      _showMsg('date', 'Multiple & PDF schedules cannot be made on Saturday or Sunday. Pick a weekday or use Single.');
+      return;
+    }
     if (_currentSenderUsage >= 50) {
       if (selectedDate == DateHelpers.todayDmy()) {
         final tmr = DateTime.now().add(const Duration(days: 1));
@@ -3362,8 +3402,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       sentCount: widget.editEmail?.sentCount ?? 0,
       lastSentDate: widget.editEmail?.lastSentDate,
       delayMinutes: _delayMinutes,
-      // testing: weekend sending enabled until user asks to restore weekday-only
-      forceWeekend: true,
+      forceWeekend: _sendType == 'Single',
       createdAt: widget.editEmail?.createdAt ?? DateHelpers.todayDmy(),
     );
 
@@ -4757,7 +4796,10 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: _DateFieldWithQuickButtons(controller: _dateController),
+                        child: _DateFieldWithQuickButtons(
+                          controller: _dateController,
+                          allowWeekend: _sendType == 'Single',
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -4854,7 +4896,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
 class _DateFieldWithQuickButtons extends StatelessWidget {
   final TextEditingController controller;
-  const _DateFieldWithQuickButtons({required this.controller});
+  final bool allowWeekend;
+  const _DateFieldWithQuickButtons({
+    required this.controller,
+    this.allowWeekend = true,
+  });
 
   static String _formatDate(DateTime dt) => DateHelpers.formatDmy(dt);
 
@@ -4881,6 +4927,11 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
           );
         }
 
+        final todayIsWeekend = DateHelpers.isWeekendDmy(todayStr);
+        final tmrwIsWeekend = DateHelpers.isWeekendDmy(tomorrowStr);
+        final todayDisabled = !allowWeekend && todayIsWeekend;
+        final tmrwDisabled = !allowWeekend && tmrwIsWeekend;
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -4899,24 +4950,30 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                 Expanded(
                   child: _quickDateChip(
                     context,
-                    label: isTodaySelected
-                        ? todayDay
-                        : 'Today (${todayDay.length >= 3 ? todayDay.substring(0, 3) : todayDay})',
-                    isSelected: isTodaySelected,
+                    label: todayDisabled
+                        ? 'Today (Off)'
+                        : (isTodaySelected
+                            ? todayDay
+                            : 'Today (${todayDay.length >= 3 ? todayDay.substring(0, 3) : todayDay})'),
+                    isSelected: isTodaySelected && !todayDisabled,
+                    isDisabled: todayDisabled,
                     accent: accent,
-                    onTap: () => selectDate(todayStr),
+                    onTap: todayDisabled ? null : () => selectDate(todayStr),
                   ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: _quickDateChip(
                     context,
-                    label: isTomorrowSelected
-                        ? tomorrowDay
-                        : 'Tomorrow (${tomorrowDay.length >= 3 ? tomorrowDay.substring(0, 3) : tomorrowDay})',
-                    isSelected: isTomorrowSelected,
+                    label: tmrwDisabled
+                        ? 'Tmrw (Off)'
+                        : (isTomorrowSelected
+                            ? tomorrowDay
+                            : 'Tomorrow (${tomorrowDay.length >= 3 ? tomorrowDay.substring(0, 3) : tomorrowDay})'),
+                    isSelected: isTomorrowSelected && !tmrwDisabled,
+                    isDisabled: tmrwDisabled,
                     accent: accent,
-                    onTap: () => selectDate(tomorrowStr),
+                    onTap: tmrwDisabled ? null : () => selectDate(tomorrowStr),
                   ),
                 ),
               ],
@@ -4943,8 +5000,9 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
     BuildContext context, {
     required String label,
     required bool isSelected,
+    bool isDisabled = false,
     required Color accent,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return GestureDetector(
       onTap: onTap,
@@ -4953,14 +5011,18 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
         curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
         decoration: BoxDecoration(
-          color: isSelected
-              ? AppTheme.primaryBlue
-              : AppTheme.primaryBlue.withValues(alpha: 0.10),
+          color: isDisabled
+              ? AppTheme.surfaceBg(context)
+              : (isSelected
+                  ? AppTheme.primaryBlue
+                  : AppTheme.primaryBlue.withValues(alpha: 0.10)),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isSelected
-                ? AppTheme.primaryBlue
-                : AppTheme.primaryBlue.withValues(alpha: 0.25),
+            color: isDisabled
+                ? AppTheme.border(context)
+                : (isSelected
+                    ? AppTheme.primaryBlue
+                    : AppTheme.primaryBlue.withValues(alpha: 0.25)),
           ),
         ),
         child: Center(
@@ -4974,7 +5036,9 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                 maxLines: 1,
                 style: TextStyle(
                   fontSize: 11,
-                  color: isSelected ? Colors.white : accent,
+                  color: isDisabled
+                      ? AppTheme.textLight
+                      : (isSelected ? Colors.white : accent),
                   fontWeight: FontWeight.w700,
                   fontFamily: 'Inter',
                 ),

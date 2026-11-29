@@ -72,8 +72,7 @@ class ScheduledEmail {
     Map<String, int>? mergeContributions,
     Map<String, String>? mergeSourceNames,
     this.queuedAfter,
-    // testing: weekend sending enabled until user asks to restore weekday-only
-    this.forceWeekend = true,
+    this.forceWeekend = false,
     this.delayMinutes = 0,
     int? lastUpdateEpoch,
     this.nextSendAt,

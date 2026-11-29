@@ -138,7 +138,7 @@ class UpdateService {
   static const String _repoOwner = 'HelloWorld-Farhan';
   static const String _repoName = 'MailFlow-Flutter';
   static const String _releasesListUrl =
-      'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=10';
+      'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=25';
   static const String _latestReleaseUrl =
       'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest';
   static const String _webLatestReleaseUrl =
@@ -180,6 +180,7 @@ class UpdateService {
           final map = item as Map<String, dynamic>;
           if (map['draft'] == true || map['prerelease'] == true) continue;
           final candidate = ReleaseInfo.fromJson(map);
+          if (candidate.platformDownloadUrl == null) continue;
           if (best == null || isNewerVersion(candidate.version, best.version)) {
             best = candidate;
           }

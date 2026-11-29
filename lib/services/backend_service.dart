@@ -439,7 +439,13 @@ class BackendService {
     var idx = 0;
     var dayNum = 1;
 
+    final skipWeekends = !email.forceWeekend && email.type != 'Single';
     while (idx < email.recipients.length) {
+      if (skipWeekends &&
+          (dayStart.weekday == DateTime.saturday || dayStart.weekday == DateTime.sunday)) {
+        dayStart = dayStart.add(const Duration(days: 1));
+        continue;
+      }
       final dmy = DateHelpers.formatDmy(dayStart);
       final alreadyUsed = reservedByDate[dmy] ?? 0;
       final cap = (maxDailyPerSender - alreadyUsed).clamp(0, dailyLimit);
