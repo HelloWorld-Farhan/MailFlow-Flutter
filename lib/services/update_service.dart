@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
@@ -354,7 +355,9 @@ class UpdateService {
       indeterminate: true,
     );
 
-    final client = http.Client();
+    final httpClient = HttpClient()
+      ..autoUncompress = false
+      ..connectionTimeout = const Duration(seconds: 15);
     DateTime lastUiAt = DateTime.now();
     DateTime lastNotifAt = DateTime.fromMillisecondsSinceEpoch(0);
     int lastNotifPct = -1;
@@ -373,29 +376,48 @@ class UpdateService {
       final partFile = File('${saveFile.path}.part');
       int existingBytes = await partFile.exists() ? await partFile.length() : 0;
 
-      final request = http.Request('GET', Uri.parse(downloadUrl));
-      request.headers['User-Agent'] = 'MailFlow-Updater';
-      request.headers['Accept-Encoding'] = 'identity';
-      if (existingBytes > 0) {
-        request.headers['Range'] = 'bytes=$existingBytes-';
+      Future<HttpClientResponse> openStream(Uri uri, int rangeStart, int redirectsLeft) async {
+        final req = await httpClient.getUrl(uri);
+        req.followRedirects = false;
+        req.headers.set(HttpHeaders.userAgentHeader, 'MailFlow-Updater');
+        req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+        if (rangeStart > 0) {
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=$rangeStart-');
+        }
+        final res = await req.close();
+        if (res.isRedirect && redirectsLeft > 0) {
+          final loc = res.headers.value(HttpHeaders.locationHeader);
+          await res.drain<void>();
+          if (loc != null && loc.isNotEmpty) {
+            return openStream(uri.resolve(loc), rangeStart, redirectsLeft - 1);
+          }
+        }
+        return res;
       }
-      final response = await client.send(request);
+
+      final response = await openStream(Uri.parse(downloadUrl), existingBytes, 5);
       if (response.statusCode != 200 && response.statusCode != 206) {
+        await response.drain<void>();
         throw Exception('Download failed with status ${response.statusCode}');
       }
 
       final isResumed = response.statusCode == 206 && existingBytes > 0;
       if (!isResumed) existingBytes = 0;
-      final contentLen = response.contentLength ?? 0;
+      final contentLen = response.contentLength > 0 ? response.contentLength : 0;
       final totalBytes = contentLen > 0 ? existingBytes + contentLen : 0;
 
       final sink = partFile.openWrite(mode: isResumed ? FileMode.append : FileMode.write);
+      final writeBuffer = BytesBuilder(copy: false);
+      const int flushThreshold = 262144; // 256 KB buffered writes for max throughput
       int receivedBytes = existingBytes;
       int windowBytes = 0;
       DateTime windowStart = DateTime.now();
 
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
+      await for (final chunk in response) {
+        writeBuffer.add(chunk);
+        if (writeBuffer.length >= flushThreshold) {
+          sink.add(writeBuffer.takeBytes());
+        }
         receivedBytes += chunk.length;
         windowBytes += chunk.length;
         final now = DateTime.now();
@@ -442,6 +464,9 @@ class UpdateService {
         }
       }
 
+      if (writeBuffer.isNotEmpty) {
+        sink.add(writeBuffer.takeBytes());
+      }
       await sink.flush();
       await sink.close();
       if (await saveFile.exists()) await saveFile.delete();
@@ -485,7 +510,7 @@ class UpdateService {
       );
       await NotificationService.showUpdateDownloadFailed(msg);
     } finally {
-      client.close();
+      httpClient.close();
     }
   }
 

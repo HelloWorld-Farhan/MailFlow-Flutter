@@ -27,7 +27,7 @@ class StorageService {
   static const String _draftsKey = 'saved_schedule_drafts';
   static const String _themeModeKey = 'theme_mode';
   static const String _deviceIdKey = 'mailflow_device_id';
-  static const String _freshResetKey = 'fresh_reset_v205';
+  static const String _freshResetKey = 'fresh_reset_v320';
 
   /// Returns a persistent per-device ID stored locally on this phone.
   static Future<String> getDeviceId() async {

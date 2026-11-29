@@ -193,4 +193,48 @@ class AppTheme {
       progressIndicatorTheme: ProgressIndicatorThemeData(color: accent),
     );
   }
+
+  /// Displays a floating SnackBar styled to match the active Light/Dark app theme.
+  static void showThemedSnackBar(
+    BuildContext context,
+    String message, {
+    IconData icon = Icons.check_circle_rounded,
+    Color? accentColor,
+    Duration duration = const Duration(seconds: 2),
+  }) {
+    final clr = accentColor ?? (isDark(context) ? lightBlue : primaryBlue);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: cardBg(context),
+          elevation: 6,
+          duration: duration,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: clr.withValues(alpha: 0.45)),
+          ),
+          content: Row(
+            children: [
+              Icon(icon, size: 18, color: clr),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  message,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: textPrimary(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+  }
 }

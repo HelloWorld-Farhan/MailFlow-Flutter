@@ -411,14 +411,24 @@ class _UpdateDialogState extends State<UpdateDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'Downloading update...',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary(context),
-                  ),
+                Row(
+                  children: [
+                    ClipRect(
+                      child: const Icon(Icons.arrow_downward_rounded, size: 17, color: AppTheme.primaryBlue)
+                          .animate(onPlay: (c) => c.repeat())
+                          .moveY(begin: -5, end: 5, duration: 750.ms, curve: Curves.easeInOut),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Downloading update...',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textPrimary(context),
+                      ),
+                    ),
+                  ],
                 ),
                 Text(
                   '$pct%',

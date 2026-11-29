@@ -272,13 +272,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                             Navigator.pop(dialogContext);
                             _loadTemplates();
                             if (mounted) {
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(
-                                  content: Text('$type template saved on device', style: const TextStyle(fontFamily: 'Inter')),
-                                  backgroundColor: AppTheme.successGreen,
-                                  behavior: SnackBarBehavior.floating,
-                                  duration: const Duration(seconds: 2),
-                                ),
+                              AppTheme.showThemedSnackBar(
+                                this.context,
+                                '$type template saved on device',
+                                accentColor: AppTheme.successGreen,
                               );
                             }
                           },
@@ -421,10 +418,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                         import_services.Clipboard.setData(
                           import_services.ClipboardData(text: item.content),
                         );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Content copied to clipboard', style: TextStyle(fontFamily: 'Inter')),
-                          ),
+                        AppTheme.showThemedSnackBar(
+                          context,
+                          'Content copied to clipboard',
+                          icon: Icons.copy_rounded,
                         );
                       },
                     ),

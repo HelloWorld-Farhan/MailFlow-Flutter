@@ -186,8 +186,8 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       if (q.isNotEmpty && !e.key.contains(q)) return false;
       final v = e.value;
       switch (_statusFilter) {
-        case 'Active':
-          return v > 0;
+        case 'Safe':
+          return v > 0 && v < 31;
         case 'Near':
           return v >= 31 && v < _dailyCap;
         case 'Full':
@@ -298,87 +298,114 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
               child: CustomScrollView(
                 physics: const BouncingScrollPhysics(),
                 slivers: [
-                  // ── Compact Executive KPI Strip ───────────────────────────
+                  // ── Power BI Executive Grid: Semi-Gauge + 2x2 KPIs ───────
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF0EA5E9)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.primaryBlue.withValues(alpha: 0.24),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(begin: 0, end: capacityPct),
-                              duration: const Duration(milliseconds: 520),
-                              curve: Curves.easeOutCubic,
-                              builder: (context, val, _) => SizedBox(
-                                width: 64,
-                                height: 64,
-                                child: CustomPaint(
-                                  painter: _CapacityRingPainter(progress: val),
-                                  child: Center(
-                                    child: Text(
-                                      '${(val * 100).toStringAsFixed(0)}%',
-                                      style: const TextStyle(
-                                        fontFamily: 'Outfit',
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 15,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: AppTheme.cardBg(context),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: AppTheme.border(context)),
                               ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
                                     _selectedDate == 'Today'
-                                        ? 'Today Quota (Sent + Reserved)'
-                                        : (_selectedDate == 'All' ? 'All Saved Days' : 'Quota on $_selectedDate'),
-                                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, color: Colors.white70),
+                                        ? 'TODAY QUOTA'
+                                        : (_selectedDate == 'All' ? 'ALL DAYS' : _selectedDate),
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.6,
+                                      color: AppTheme.textSecondary(context),
+                                    ),
                                   ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '$totalUsed / $rawCapacity',
-                                    style: const TextStyle(
-                                      fontFamily: 'Outfit',
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                                  const SizedBox(height: 8),
+                                  Center(
+                                    child: TweenAnimationBuilder<double>(
+                                      tween: Tween(begin: 0, end: capacityPct),
+                                      duration: const Duration(milliseconds: 520),
+                                      curve: Curves.easeOutCubic,
+                                      builder: (context, val, _) => SizedBox(
+                                        width: 118,
+                                        height: 68,
+                                        child: CustomPaint(
+                                          painter: _SemiGaugePainter(
+                                            progress: val,
+                                            trackColor: AppTheme.border(context),
+                                            fillColor: val >= 0.9
+                                                ? AppTheme.errorRed
+                                                : (val >= 0.65 ? AppTheme.warningAmber : accent),
+                                          ),
+                                          child: Align(
+                                            alignment: Alignment.bottomCenter,
+                                            child: Padding(
+                                              padding: const EdgeInsets.only(bottom: 2),
+                                              child: Text(
+                                                '${(val * 100).toStringAsFixed(0)}%',
+                                                style: TextStyle(
+                                                  fontFamily: 'Outfit',
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 20,
+                                                  color: AppTheme.textPrimary(context),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: [
-                                      _kpiBadge('$remainingTotal left'),
-                                      _kpiBadge('${dataset.length} accounts'),
-                                    ],
+                                  Center(
+                                    child: Text(
+                                      '$totalUsed / $rawCapacity sent',
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppTheme.textSecondary(context),
+                                      ),
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            flex: 6,
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: _miniKpiCard(context, 'REMAINING', '$remainingTotal', AppTheme.primaryBlue, Icons.mark_email_unread_rounded)),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: _miniKpiCard(context, 'ACCOUNTS', '${dataset.length}', AppTheme.accentBlue, Icons.people_alt_rounded)),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(child: _miniKpiCard(context, 'SAFE (1-30)', '$safeCount', AppTheme.successGreen, Icons.verified_rounded)),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: _miniKpiCard(context, 'FULL (50)', '$fullCount', AppTheme.errorRed, Icons.block_rounded)),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -411,11 +438,12 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                     ),
                                   ),
                                   Text(
-                                    'Tap to filter',
+                                    _statusFilter == 'All' ? 'Tap to filter' : 'Filter: $_statusFilter',
                                     style: TextStyle(
                                       fontFamily: 'Inter',
                                       fontSize: 11,
-                                      color: AppTheme.textSecondary(context),
+                                      fontWeight: _statusFilter == 'All' ? FontWeight.normal : FontWeight.w600,
+                                      color: _statusFilter == 'All' ? AppTheme.textSecondary(context) : accent,
                                     ),
                                   ),
                                 ],
@@ -441,10 +469,11 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                               ),
                               const SizedBox(height: 10),
                               Wrap(
-                                spacing: 10,
+                                spacing: 8,
                                 runSpacing: 6,
                                 children: [
-                                  _legendFilter('Active', 'Safe ($safeCount)', AppTheme.successGreen),
+                                  _legendFilter('All', 'All (${dataset.length})', accent),
+                                  _legendFilter('Safe', 'Safe ($safeCount)', AppTheme.successGreen),
                                   _legendFilter('Near', 'Near ($nearCount)', AppTheme.warningAmber),
                                   _legendFilter('Full', 'Full ($fullCount)', AppTheme.errorRed),
                                   _legendFilter('Unused', 'Unused ($unusedCount)', AppTheme.primaryBlue),
@@ -807,22 +836,57 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     );
   }
 
-  Widget _kpiBadge(String text) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          text,
-          style: const TextStyle(
-            fontFamily: 'Inter',
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: Colors.white,
+  Widget _miniKpiCard(
+    BuildContext context,
+    String label,
+    String value,
+    Color color,
+    IconData icon,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.cardBg(context),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 13, color: color),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                    color: AppTheme.textSecondary(context),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
-      );
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: 'Outfit',
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _HoverableQuotaCard extends StatefulWidget {
@@ -1015,38 +1079,44 @@ class _HoverableQuotaCardState extends State<_HoverableQuotaCard> {
   }
 }
 
-class _CapacityRingPainter extends CustomPainter {
+class _SemiGaugePainter extends CustomPainter {
   final double progress;
-  const _CapacityRingPainter({required this.progress});
+  final Color trackColor;
+  final Color fillColor;
+  const _SemiGaugePainter({
+    required this.progress,
+    required this.trackColor,
+    required this.fillColor,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (math.min(size.width, size.height) - 10) / 2;
-    const stroke = 7.0;
+    final stroke = 11.0;
+    final radius = math.min(size.width / 2 - stroke, size.height - stroke / 2);
+    final center = Offset(size.width / 2, size.height - stroke / 2);
+    final rect = Rect.fromCircle(center: center, radius: radius);
 
     final trackPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.22)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke;
-
-    final fillPaint = Paint()
-      ..color = Colors.white
+      ..color = trackColor
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = stroke;
 
-    canvas.drawCircle(center, radius, trackPaint);
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      -math.pi / 2,
-      2 * math.pi * progress,
-      false,
-      fillPaint,
-    );
+    final fillPaint = Paint()
+      ..color = fillColor
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = stroke;
+
+    canvas.drawArc(rect, math.pi, math.pi, false, trackPaint);
+    if (progress > 0) {
+      canvas.drawArc(rect, math.pi, math.pi * progress.clamp(0.0, 1.0), false, fillPaint);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _CapacityRingPainter oldDelegate) =>
-      oldDelegate.progress != progress;
+  bool shouldRepaint(covariant _SemiGaugePainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.fillColor != fillColor;
 }

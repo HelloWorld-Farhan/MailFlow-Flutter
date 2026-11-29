@@ -1,5 +1,6 @@
 import 'dart:math' show pi, sin;
 import 'dart:ui';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'theme/app_theme.dart';
@@ -12,6 +13,7 @@ import 'services/storage_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  GestureBinding.instance.resamplingEnabled = true;
   await StorageService.runOneTimeFreshResetIfNeeded();
   await AppTheme.loadThemeMode();
   await AppConfig.load();

@@ -580,13 +580,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         editedDt.weekday != DateTime.sunday;
     if (email.type != 'Single' && isTodayWeekend && !isEditedFutureWeekday) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Multiple & PDF schedules are paused on weekends (Sat/Sun) and cannot be resumed until Monday.',
-              style: TextStyle(fontFamily: 'Inter'),
-            ),
-          ),
+        AppTheme.showThemedSnackBar(
+          context,
+          'Multiple & PDF schedules are paused on weekends (Sat/Sun) until Monday.',
+          icon: Icons.weekend_rounded,
+          accentColor: AppTheme.warningAmber,
         );
       }
       return;
@@ -739,39 +737,67 @@ class _DashboardScreenState extends State<DashboardScreen>
                   IconButton(
                     tooltip: 'Check for Updates',
                     onPressed: () => _showUpdatePopup(),
-                    icon: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      child: _isCheckingUpdate
-                          ? Icon(
-                              Icons.arrow_downward_rounded,
-                              key: const ValueKey('upd_checking'),
-                              color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
-                              size: 22,
-                            )
-                              .animate(onPlay: (c) => c.repeat(reverse: true))
-                              .moveY(begin: -3, end: 3, duration: 480.ms, curve: Curves.easeInOut)
-                          : _showUpdateCheckTick
-                              ? const Icon(
-                                  Icons.check_circle_rounded,
-                                  key: ValueKey('upd_tick'),
-                                  color: AppTheme.successGreen,
-                                  size: 22,
+                    icon: ValueListenableBuilder<UpdateDownloadSnapshot>(
+                      valueListenable: UpdateService.downloadNotifier,
+                      builder: (context, dl, _) {
+                        final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+                        final isDownloading = dl.status == UpdateDownloadStatus.downloading;
+                        return AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          child: isDownloading
+                              ? SizedBox(
+                                  key: const ValueKey('upd_downloading'),
+                                  width: 24,
+                                  height: 24,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      CircularProgressIndicator(
+                                        value: dl.progress > 0 ? dl.progress : null,
+                                        strokeWidth: 2,
+                                        color: accent,
+                                        backgroundColor: accent.withValues(alpha: 0.18),
+                                      ),
+                                      ClipRect(
+                                        child: Icon(Icons.arrow_downward_rounded, color: accent, size: 14)
+                                            .animate(onPlay: (c) => c.repeat())
+                                            .moveY(begin: -6, end: 6, duration: 750.ms, curve: Curves.easeInOut)
+                                            .fadeIn(duration: 180.ms),
+                                      ),
+                                    ],
+                                  ),
                                 )
-                              : _hasUpdate
-                                  ? Icon(
-                                      Icons.download_rounded,
-                                      key: const ValueKey('upd_avail'),
-                                      color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
-                                      size: 22,
+                              : _isCheckingUpdate
+                                  ? ClipRect(
+                                      key: const ValueKey('upd_checking'),
+                                      child: Icon(Icons.arrow_downward_rounded, color: accent, size: 22)
+                                          .animate(onPlay: (c) => c.repeat())
+                                          .moveY(begin: -6, end: 6, duration: 680.ms, curve: Curves.easeInOut),
                                     )
-                                      .animate(onPlay: (c) => c.repeat(reverse: true))
-                                      .moveY(begin: -3, end: 3, duration: 550.ms, curve: Curves.easeInOut)
-                                  : Icon(
-                                      Icons.system_update_alt_rounded,
-                                      key: const ValueKey('upd_idle'),
-                                      color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
-                                      size: 22,
-                                    ),
+                                  : _showUpdateCheckTick
+                                      ? const Icon(
+                                          Icons.check_circle_rounded,
+                                          key: ValueKey('upd_tick'),
+                                          color: AppTheme.successGreen,
+                                          size: 22,
+                                        )
+                                      : _hasUpdate
+                                          ? Icon(
+                                              Icons.download_rounded,
+                                              key: const ValueKey('upd_avail'),
+                                              color: accent,
+                                              size: 22,
+                                            )
+                                              .animate(onPlay: (c) => c.repeat())
+                                              .moveY(begin: -3, end: 3, duration: 700.ms, curve: Curves.easeInOut)
+                                          : Icon(
+                                              Icons.system_update_alt_rounded,
+                                              key: const ValueKey('upd_idle'),
+                                              color: accent,
+                                              size: 22,
+                                            ),
+                        );
+                      },
                     ),
                   ),
                   if (_hasUpdate)
@@ -886,18 +912,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                     final ok = await BackendService.verifyCloudConnection();
                     if (ok) await _loadHistory();
                     if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          ok
-                              ? 'Cloud connected (24/7 Realtime active)'
-                              : 'Cloud offline — connect to the internet to sync',
-                          style: const TextStyle(fontFamily: 'Inter'),
-                        ),
-                        backgroundColor: ok ? AppTheme.successGreen : AppTheme.errorRed,
-                        behavior: SnackBarBehavior.floating,
-                        duration: const Duration(seconds: 2),
-                      ),
+                    AppTheme.showThemedSnackBar(
+                      context,
+                      ok
+                          ? 'Cloud connected (24/7 Realtime active)'
+                          : 'Cloud offline — connect to the internet to sync',
+                      icon: ok ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                      accentColor: ok ? AppTheme.successGreen : AppTheme.errorRed,
                     );
                   }
                   if (val == 'contacts') _showAllContacts();

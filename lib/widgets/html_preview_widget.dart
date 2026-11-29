@@ -346,8 +346,10 @@ void showHtmlPreviewDialog(
                             TextButton.icon(
                               onPressed: () {
                                 Clipboard.setData(ClipboardData(text: htmlContent));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('HTML copied to clipboard')),
+                                AppTheme.showThemedSnackBar(
+                                  context,
+                                  'HTML copied to clipboard',
+                                  icon: Icons.copy_rounded,
                                 );
                               },
                               icon: const Icon(Icons.copy_rounded, size: 16),
