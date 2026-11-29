@@ -90,7 +90,17 @@ class BackendService {
       cloudStatus.value = CloudStatus.connected;
       return data;
     } catch (e) {
-      lastCloudError = e.toString().replaceFirst('Exception: ', '');
+      final raw = e.toString().toLowerCase();
+      final isOffline = e is SocketException ||
+          e is TimeoutException ||
+          e is http.ClientException ||
+          raw.contains('socketexception') ||
+          raw.contains('failed host lookup') ||
+          raw.contains('network is unreachable') ||
+          raw.contains('timed out');
+      lastCloudError = isOffline
+          ? 'No internet connection'
+          : 'Cloud service temporarily unavailable';
       cloudStatus.value = CloudStatus.offline;
       rethrow;
     }

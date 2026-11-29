@@ -228,22 +228,40 @@ class UpdateService {
         return UpdateCheckResult(
           hasUpdate: false,
           currentVersion: currentVersion,
-          errorMessage: 'No published releases found on the server.',
+          errorMessage: 'No updates are available at the moment.',
         );
       } else {
         return UpdateCheckResult(
           hasUpdate: false,
           currentVersion: currentVersion,
-          errorMessage: 'Server error (${response.statusCode})',
+          errorMessage: 'Unable to check for updates right now. Please try again.',
         );
       }
     } catch (e) {
       return UpdateCheckResult(
         hasUpdate: false,
         currentVersion: currentVersion,
-        errorMessage: 'Network error: $e',
+        errorMessage: _friendlyNetworkMessage(e),
       );
     }
+  }
+
+  static String _friendlyNetworkMessage(Object error, {bool isDownload = false}) {
+    final raw = error.toString().toLowerCase();
+    final isOffline = error is SocketException ||
+        error is http.ClientException ||
+        raw.contains('socketexception') ||
+        raw.contains('failed host lookup') ||
+        raw.contains('network is unreachable') ||
+        raw.contains('connection') ||
+        raw.contains('timed out') ||
+        raw.contains('timeout');
+    if (isOffline) {
+      return 'No internet connection. Please connect to the internet and try again.';
+    }
+    return isDownload
+        ? 'Unable to download the update right now. Please try again.'
+        : 'Unable to check for updates right now. Please try again.';
   }
 
   static Future<UpdateCheckResult?> _checkViaWebRedirect(String currentVersion) async {
@@ -419,7 +437,7 @@ class UpdateService {
         throw Exception(result.message);
       }
     } catch (e) {
-      final msg = e.toString().replaceAll('Exception: ', '');
+      final msg = _friendlyNetworkMessage(e, isDownload: true);
       downloadNotifier.value = UpdateDownloadSnapshot(
         status: UpdateDownloadStatus.error,
         version: version,

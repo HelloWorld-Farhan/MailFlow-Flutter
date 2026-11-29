@@ -821,7 +821,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         content: Text(
                           ok
                               ? 'Cloud connected (24/7 Realtime active)'
-                              : 'Cloud offline — check internet connection',
+                              : 'Cloud offline — connect to the internet to sync',
                           style: const TextStyle(fontFamily: 'Inter'),
                         ),
                         backgroundColor: ok ? AppTheme.successGreen : AppTheme.errorRed,
@@ -1762,6 +1762,8 @@ class _ContactsDialogState extends State<_ContactsDialog> {
     final day = dateKey == 'Earlier' ? '' : DateHelpers.weekdayName(dateKey);
     final dateTitle = day.isNotEmpty ? '$dateKey ($day)' : dateKey;
     final group = List<SavedContact>.of(initialGroup);
+    String? copiedEmail;
+    Timer? copiedTimer;
 
     await showBlurredDialog<void>(
       context: context,
@@ -1910,12 +1912,22 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                 ),
                                 IconButton(
                                   tooltip: 'Copy email',
-                                  icon: Icon(Icons.copy_rounded, size: 17, color: AppTheme.textSecondary(ctx)),
+                                  icon: Icon(
+                                    copiedEmail == contact.email ? Icons.check_rounded : Icons.copy_rounded,
+                                    size: 17,
+                                    color: copiedEmail == contact.email
+                                        ? AppTheme.successGreen
+                                        : AppTheme.textSecondary(ctx),
+                                  ),
                                   onPressed: () {
                                     Clipboard.setData(ClipboardData(text: contact.email));
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('Copied ${contact.email}')),
-                                    );
+                                    copiedTimer?.cancel();
+                                    setPopupState(() => copiedEmail = contact.email);
+                                    copiedTimer = Timer(const Duration(seconds: 2), () {
+                                      if (popupCtx.mounted) {
+                                        setPopupState(() => copiedEmail = null);
+                                      }
+                                    });
                                   },
                                 ),
                                 IconButton(
@@ -1958,14 +1970,49 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                         },
                       ),
                     ),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: copiedEmail == null
+                          ? const SizedBox.shrink()
+                          : Container(
+                              key: ValueKey(copiedEmail),
+                              margin: const EdgeInsets.only(top: 10),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: AppTheme.surfaceBg(ctx),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.45)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.check_circle_rounded, size: 16, color: AppTheme.successGreen),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Copied $copiedEmail',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppTheme.textPrimary(ctx),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                    ),
                   ],
                 ),
               ),
             ),
-          ).animate().scale(duration: 220.ms, curve: Curves.easeOutBack).fade();
+          );
         },
       ),
     );
+    copiedTimer?.cancel();
   }
 
   @override
