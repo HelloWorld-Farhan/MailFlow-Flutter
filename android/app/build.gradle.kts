@@ -75,6 +75,12 @@ android {
             )
         }
     }
+
+    packaging {
+        jniLibs {
+            keepDebugSymbols.add("**/libmlkit_google_ocr_pipeline.so")
+        }
+    }
 }
 
 kotlin {

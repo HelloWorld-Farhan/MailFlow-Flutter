@@ -2962,6 +2962,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
   List<TextEditingController> _emailControllers = [TextEditingController()];
   String? _pdfPath;
   List<String> _pdfEmails = [];
+  final List<({String name, List<String> emails})> _uploadedSources = [];
+  bool _isExtractingFiles = false;
 
   final _subjectController = TextEditingController();
   final _bodyController = TextEditingController();
@@ -3046,7 +3048,16 @@ class _ScheduleModalState extends State<_ScheduleModal>
             : [TextEditingController()];
       } else if (_sendType == 'PDF') {
         _pdfPath = e.pdfName ?? (e.recipients.isNotEmpty ? 'Extracted (${e.recipients.length} emails)' : null);
-        _pdfEmails = e.recipients;
+        _pdfEmails = List<String>.from(e.recipients);
+        if (_pdfEmails.isNotEmpty) {
+          _uploadedSources.add((
+            name: _pdfPath ?? 'Uploaded list',
+            emails: List<String>.from(_pdfEmails),
+          ));
+          for (final addr in _pdfEmails) {
+            _pdfEmailControllers.add(TextEditingController(text: addr));
+          }
+        }
         _dailyLimitController.text = e.dailyLimit > 0 ? e.dailyLimit.toString() : '40';
       }
       _delayMinutes = e.delayMinutes;
@@ -3155,10 +3166,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
       final selectedDate = _dateController.text.trim().isEmpty
           ? todayDmy
           : _dateController.text.trim();
-      final reservedOnSelected = reservedByDate[selectedDate] ?? 0;
-      final usedOnSelected = selectedDate == todayDmy
-          ? (sentToday > reservedOnSelected ? sentToday : reservedOnSelected)
-          : reservedOnSelected;
+      final reservedOnToday = reservedByDate[todayDmy] ?? 0;
+      if (sentToday > reservedOnToday) {
+        reservedByDate[todayDmy] = sentToday;
+      }
+      final usedOnSelected = reservedByDate[selectedDate] ?? 0;
       if (mounted) {
         setState(() {
           _reservedByDate = reservedByDate;
@@ -3259,27 +3271,130 @@ class _ScheduleModalState extends State<_ScheduleModal>
   bool _isValidEmail(String e) =>
       RegExp(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$').hasMatch(e.trim());
 
-  Future<void> _pickPdf() async {
-    FilePickerResult? result = await FilePicker.platform.pickFiles(
+  void _rebuildPdfListFromSources({Set<String> preserveManual = const {}}) {
+    final seen = <String>{};
+    final merged = <String>[];
+    for (final src in _uploadedSources) {
+      for (final e in src.emails) {
+        final lower = e.trim().toLowerCase();
+        if (lower.isNotEmpty && seen.add(lower)) merged.add(lower);
+      }
+    }
+    for (final e in preserveManual) {
+      final lower = e.trim().toLowerCase();
+      if (lower.isNotEmpty && seen.add(lower)) merged.add(lower);
+    }
+    for (final c in _pdfEmailControllers) {
+      c.dispose();
+    }
+    _pdfEmailControllers.clear();
+    for (final e in merged) {
+      _pdfEmailControllers.add(TextEditingController(text: e));
+    }
+    _pdfEmails = merged;
+    _isPdfEmailEditing = false;
+    if (_uploadedSources.isEmpty) {
+      _pdfPath = null;
+    } else if (_uploadedSources.length == 1) {
+      _pdfPath = _uploadedSources.first.name;
+    } else {
+      _pdfPath = '${_uploadedSources.length} files (${_uploadedSources.map((s) => s.name).join(', ')})';
+    }
+  }
+
+  Future<void> _pickFiles({bool append = false}) async {
+    if (_isPdfEmailEditing && !_syncPdfEdits()) return;
+    final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['pdf'],
+      allowedExtensions: PdfParser.supportedExtensions,
+      allowMultiple: true,
       withData: true,
     );
-    if (result != null) {
-      List<String> emails = [];
-      if (result.files.single.bytes != null) {
-        emails = await PdfParser.extractEmailsFromPdfBytes(result.files.single.bytes!);
-      } else if (result.files.single.path != null) {
-        final bytes = await File(result.files.single.path!).readAsBytes();
-        emails = await PdfParser.extractEmailsFromPdfBytes(bytes);
+    if (result == null || result.files.isEmpty) return;
+    if (mounted) setState(() => _isExtractingFiles = true);
+
+    try {
+      // Preserve any manually added emails not belonging to an existing uploaded source.
+      final sourceEmailSet = {
+        for (final s in _uploadedSources) ...s.emails.map((e) => e.toLowerCase()),
+      };
+      final manualEmails = append
+          ? _pdfEmails.where((e) => !sourceEmailSet.contains(e.toLowerCase())).toSet()
+          : <String>{};
+
+      if (!append) _uploadedSources.clear();
+
+      final newlyExtracted = <String>[];
+      int emptyFiles = 0;
+      for (final file in result.files) {
+        final extracted = await PdfParser.extractEmailsFromFile(
+          name: file.name,
+          bytes: file.bytes,
+          path: file.path,
+        );
+        if (extracted.isEmpty) emptyFiles++;
+        _uploadedSources.add((name: file.name, emails: extracted));
+        newlyExtracted.addAll(extracted);
       }
-      // Build controllers for editing
-      for (var c in _pdfEmailControllers) c.dispose();
-      _pdfEmailControllers.clear();
-      for (final e in emails) _pdfEmailControllers.add(TextEditingController(text: e));
-      setState(() { _pdfPath = result.files.single.name; _pdfEmails = emails; _showPdfEmails = true; });
-      if (emails.isNotEmpty) await StorageService.saveContacts(emails, source: 'PDF');
+
+      if (!mounted) return;
+      setState(() {
+        _rebuildPdfListFromSources(preserveManual: manualEmails);
+        _showPdfEmails = _pdfEmails.isNotEmpty;
+      });
+
+      if (newlyExtracted.isNotEmpty) {
+        await StorageService.saveContacts(newlyExtracted.toSet().toList(), source: 'PDF');
+        _showMsg(
+          'recipient',
+          append
+              ? 'Added ${newlyExtracted.toSet().length} email(s) — ${_pdfEmails.length} total.'
+              : 'Extracted ${_pdfEmails.length} unique email(s) from ${result.files.length} file(s).',
+          isError: false,
+        );
+      } else if (emptyFiles > 0) {
+        _showMsg('recipient', 'No email addresses found in the selected file(s).');
+      }
+    } finally {
+      if (mounted) setState(() => _isExtractingFiles = false);
     }
+  }
+
+  void _removeUploadedSource(int index) {
+    if (index < 0 || index >= _uploadedSources.length) return;
+    final removed = _uploadedSources[index].emails.map((e) => e.toLowerCase()).toSet();
+    final oldSourceAll = {
+      for (final s in _uploadedSources) ...s.emails.map((e) => e.toLowerCase()),
+    };
+    final manualEmails = _pdfEmails.where((e) => !oldSourceAll.contains(e.toLowerCase())).toSet();
+    setState(() {
+      _uploadedSources.removeAt(index);
+      final remainingSourceEmails = {
+        for (final s in _uploadedSources) ...s.emails.map((e) => e.toLowerCase()),
+      };
+      // Only keep manual emails; emails exclusive to the removed file are dropped.
+      manualEmails.removeAll(removed.difference(remainingSourceEmails));
+      _rebuildPdfListFromSources(preserveManual: manualEmails);
+      _showPdfEmails = _pdfEmails.isNotEmpty;
+    });
+  }
+
+  void _clearAllUploadedSources() {
+    setState(() {
+      _uploadedSources.clear();
+      _rebuildPdfListFromSources();
+      _showPdfEmails = false;
+    });
+  }
+
+  IconData _fileTypeIcon(String name) {
+    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    if (ext == 'pdf') return Icons.picture_as_pdf_rounded;
+    if (ext == 'doc' || ext == 'docx') return Icons.description_rounded;
+    if (const {'png', 'jpg', 'jpeg', 'webp', 'bmp', 'heic', 'gif'}.contains(ext)) {
+      return Icons.image_rounded;
+    }
+    return Icons.insert_drive_file_rounded;
   }
 
   /// Syncs edited PDF email controllers back into [_pdfEmails], validating & deduplicating.
@@ -3503,7 +3618,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
         _showConflictDialog(newEmail, conflict);
         return;
       }
-      if (recipients.length > dailyLimit && mounted) {
+      final remainingOnStart = (50 - _currentSenderUsage).clamp(0, dailyLimit);
+      if ((recipients.length > dailyLimit || recipients.length > remainingOnStart) && mounted) {
         final confirmed = await showMultiDayPlanDialog(
           context,
           email: newEmail,
@@ -4388,43 +4504,190 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     ),
 
                   if (_sendType == 'PDF') ...[
-                    GestureDetector(
-                      onTap: (widget.editEmail != null && !widget.isDraft) ? null : _pickPdf,
-                      child: Container(
+                    Builder(builder: (_) {
+                      final canEditFiles = !(widget.editEmail != null && !widget.isDraft);
+                      return Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.all(20),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           color: AppTheme.surfaceBg(context),
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: _pdfPath != null ? AppTheme.primaryBlue : AppTheme.border(context),
-                            width: _pdfPath != null ? 2 : 1,
+                            color: _uploadedSources.isNotEmpty ? AppTheme.primaryBlue : AppTheme.border(context),
+                            width: _uploadedSources.isNotEmpty ? 1.5 : 1,
                           ),
                         ),
-                        child: Column(
-                          children: [
-                            Icon(
-                              _pdfPath != null ? Icons.picture_as_pdf_rounded : Icons.upload_file_rounded,
-                              size: 40,
-                              color: _pdfPath != null ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              _pdfPath ?? 'Tap to upload PDF',
-                              style: TextStyle(
-                                fontFamily: 'Inter', fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: _pdfPath != null ? AppTheme.textPrimary(context) : AppTheme.textSecondary(context),
+                        child: _uploadedSources.isEmpty
+                            ? InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: canEditFiles && !_isExtractingFiles ? () => _pickFiles(append: false) : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Column(
+                                    children: [
+                                      if (_isExtractingFiles)
+                                        const SizedBox(
+                                          width: 34,
+                                          height: 34,
+                                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                                        )
+                                      else
+                                        Icon(
+                                          Icons.upload_file_rounded,
+                                          size: 40,
+                                          color: AppTheme.textSecondary(context),
+                                        ),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        _isExtractingFiles
+                                            ? 'Extracting emails...'
+                                            : 'Tap to upload PDF, Word, or Image',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppTheme.textPrimary(context),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Supports .pdf, .docx, .doc, .png, .jpg, .jpeg (multi-file)',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 11,
+                                          color: AppTheme.textSecondary(context),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.folder_copy_rounded, size: 18, color: AppTheme.primaryBlue),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          '${_uploadedSources.length} file${_uploadedSources.length == 1 ? '' : 's'} • ${_pdfEmails.length} unique email${_pdfEmails.length == 1 ? '' : 's'}',
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.textPrimary(context),
+                                          ),
+                                        ),
+                                      ),
+                                      if (_isExtractingFiles)
+                                        const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  for (int i = 0; i < _uploadedSources.length; i++)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.cardBg(context),
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(color: AppTheme.border(context)),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(_fileTypeIcon(_uploadedSources[i].name), size: 18, color: AppTheme.primaryBlue),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                _uploadedSources[i].name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: 'Inter',
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: AppTheme.textPrimary(context),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              '${_uploadedSources[i].emails.length}',
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppTheme.successGreen,
+                                              ),
+                                            ),
+                                            if (canEditFiles) ...[
+                                              const SizedBox(width: 6),
+                                              InkWell(
+                                                borderRadius: BorderRadius.circular(6),
+                                                onTap: () => _removeUploadedSource(i),
+                                                child: const Padding(
+                                                  padding: EdgeInsets.all(2),
+                                                  child: Icon(Icons.close_rounded, size: 16, color: AppTheme.errorRed),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  if (canEditFiles) ...[
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: _isExtractingFiles ? null : () => _pickFiles(append: true),
+                                            style: OutlinedButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                            ),
+                                            icon: const Icon(Icons.add_rounded, size: 16),
+                                            label: const Text('Add File', style: TextStyle(fontSize: 12)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: OutlinedButton.icon(
+                                            onPressed: _isExtractingFiles ? null : () => _pickFiles(append: false),
+                                            style: OutlinedButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                            ),
+                                            icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                                            label: const Text('Replace', style: TextStyle(fontSize: 12)),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        OutlinedButton.icon(
+                                          onPressed: _isExtractingFiles ? null : _clearAllUploadedSources,
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: AppTheme.errorRed,
+                                            side: BorderSide(color: AppTheme.errorRed.withValues(alpha: 0.4)),
+                                            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                          ),
+                                          icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                                          label: const Text('Remove', style: TextStyle(fontSize: 12)),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
                               ),
-                            ),
-                            if (_pdfEmails.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Text('${_pdfEmails.length} emails ready', style: const TextStyle(color: AppTheme.successGreen, fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w600)),
-                            ],
-                          ],
-                        ),
-                      ).animate().fade().scale(),
-                    ),
+                      ).animate().fade().scale();
+                    }),
                     const SizedBox(height: 10),
                     // Add extra email(s) into PDF recipient list
                     Row(
@@ -4591,16 +4854,25 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   _buildFieldMsg(_recipientMsg, _isRecipientErr),
                   if (_sendType == 'PDF') ...[
                     const SizedBox(height: 10),
-                    TextField(
-                      controller: _dailyLimitController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Emails per day',
-                        hintText: '40',
-                        prefixIcon: Icon(Icons.speed_rounded, size: 18),
-                        helperText: 'Your limit is 50. Campaign will send this many emails each day.',
-                      ),
-                    ),
+                    Builder(builder: (_) {
+                      final chosen = (int.tryParse(_dailyLimitController.text.trim()) ?? 40).clamp(1, 50);
+                      final remStart = (50 - _currentSenderUsage).clamp(0, 50);
+                      final helper = _currentSenderUsage > 0 && remStart < chosen
+                          ? '$remStart remaining on start day, then $chosen/day on next days (max 50/day).'
+                          : 'Max 50/day. Campaign sends up to $chosen emails each day.';
+                      return TextField(
+                        controller: _dailyLimitController,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          labelText: 'Emails per day',
+                          hintText: '40',
+                          prefixIcon: const Icon(Icons.speed_rounded, size: 18),
+                          helperText: helper,
+                          helperMaxLines: 2,
+                        ),
+                      );
+                    }),
                     _buildFieldMsg(_dailyLimitMsg, _isDailyLimitErr),
                   ],
                   // â”€â”€ Delay Between Emails (Anti-Spam) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

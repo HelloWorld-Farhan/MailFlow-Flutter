@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -510,5 +512,51 @@ void main() {
     // Skips Saturday 08/08/2026 and Sunday 09/08/2026 -> Monday 10/08/2026
     expect(plan[2].dateDmy, '10/08/2026');
     expect(plan[2].items.length, 1);
+  });
+
+  test('BackendService.buildMultiDayPlan takes remaining 20 on start day and 50/day on subsequent days for 400 recipients', () {
+    final email = ScheduledEmail(
+      id: 'pdf_400',
+      senderEmail: 'sender@gmail.com',
+      type: 'PDF',
+      recipients: List.generate(400, (i) => 'r$i@example.com'),
+      subject: 'Subj',
+      body: '<p>Hi</p>',
+      scheduledDate: '03/08/2026', // Monday
+      scheduledTime: '09:00 AM',
+      dailyLimit: 50,
+      delayMinutes: 1,
+    );
+    final plan = BackendService.buildMultiDayPlan(
+      email,
+      reservedByDate: {'03/08/2026': 30},
+    );
+    expect(plan[0].dateDmy, '03/08/2026');
+    expect(plan[0].items.length, 20);
+    for (int i = 1; i <= 7; i++) {
+      expect(plan[i].items.length, 50);
+    }
+    expect(plan[8].items.length, 30);
+    final totalPlanned = plan.fold<int>(0, (sum, d) => sum + d.items.length);
+    expect(totalPlanned, 400);
+  });
+
+  test('PdfParser extracts deduplicated emails from DOCX bytes and plain text', () async {
+    final archive = Archive();
+    final docXml = utf8.encode(
+      '<w:document><w:body><w:p><w:r><w:t>Reach Alice@Test.com or bob@example.org</w:t></w:r></w:p></w:body></w:document>',
+    );
+    final headerXml = utf8.encode(
+      '<w:hdr><w:p><w:r><w:t>CC: alice@test.com and carol@domain.io</w:t></w:r></w:p></w:hdr>',
+    );
+    archive.addFile(ArchiveFile('word/document.xml', docXml.length, docXml));
+    archive.addFile(ArchiveFile('word/header1.xml', headerXml.length, headerXml));
+    final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+
+    final extracted = await PdfParser.extractEmailsFromDocxBytes(zipBytes);
+    expect(extracted, ['alice@test.com', 'bob@example.org', 'carol@domain.io']);
+
+    final fromText = PdfParser.extractEmailsFromText('First: A@B.CO, second: a@b.co');
+    expect(fromText, ['a@b.co']);
   });
 }
