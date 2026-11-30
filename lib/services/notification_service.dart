@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../models/scheduled_email.dart';
@@ -152,6 +153,8 @@ class NotificationService {
   static int _preStartAlarmId(String campaignId) => 300000 + (campaignId.hashCode.abs() % 50000);
   static int _startAlarmId(String campaignId) => 400000 + (campaignId.hashCode.abs() % 50000);
   static const int _parallelSummaryId = 1998;
+  static const String _postedProgressKeyPref = 'notif_posted_progress_key';
+  static const String _dismissedProgressKeyPref = 'notif_dismissed_progress_key';
   static String? _lastProgressActiveKey;
   static bool _userDismissedActiveProgress = false;
   static const String updatePayload = 'app_update';
@@ -253,9 +256,20 @@ class NotificationService {
       (e) => e.kind == CampaignEventKind.completed || e.kind == CampaignEventKind.failed,
     );
     if (monitor.shouldUpdateProgress(active)) {
+      SharedPreferences? prefs;
+      try {
+        prefs = await SharedPreferences.getInstance();
+      } catch (_) {}
+
       if (active.isNotEmpty) {
         final activeKey = active.map((e) => e.id).join(',');
-        if (activeKey != _lastProgressActiveKey) {
+        final persistedDismissed = prefs?.getString(_dismissedProgressKeyPref);
+        final persistedPosted = prefs?.getString(_postedProgressKeyPref);
+
+        if (persistedDismissed == activeKey) {
+          _lastProgressActiveKey = activeKey;
+          _userDismissedActiveProgress = true;
+        } else if (activeKey != _lastProgressActiveKey && persistedPosted != activeKey) {
           _lastProgressActiveKey = activeKey;
           _userDismissedActiveProgress = false;
         } else if (_isAndroid && !_userDismissedActiveProgress) {
@@ -265,15 +279,19 @@ class NotificationService {
             final current = await android?.getActiveNotifications();
             if (current != null && !current.any((n) => n.id == _parallelSummaryId)) {
               _userDismissedActiveProgress = true;
+              await prefs?.setString(_dismissedProgressKeyPref, activeKey);
             }
           } catch (_) {}
         }
         if (!_userDismissedActiveProgress) {
           await showConsolidatedActiveNotification(active);
+          await prefs?.setString(_postedProgressKeyPref, activeKey);
         }
       } else {
         _lastProgressActiveKey = null;
         _userDismissedActiveProgress = false;
+        await prefs?.remove(_postedProgressKeyPref);
+        await prefs?.remove(_dismissedProgressKeyPref);
         if (!hadTerminalEvent) {
           await cancelNotification(_parallelSummaryId);
         }

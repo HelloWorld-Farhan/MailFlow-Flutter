@@ -2483,6 +2483,43 @@ class _CountdownBanner extends StatelessWidget {
 
         if (SendNotificationMonitor.isActiveStatus(item.status) && item.delayMinutes > 0) {
           final nextAt = item.nextSendAt;
+          if (nextAt != null) {
+            final fullDiffSec = nextAt.difference(now).inSeconds;
+            final isFutureDay = DateTime(nextAt.year, nextAt.month, nextAt.day)
+                .isAfter(DateTime(now.year, now.month, now.day));
+            if (isFutureDay || fullDiffSec > (item.delayMinutes * 60 + 90)) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.successGreen.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.event_available_rounded, size: 14, color: AppTheme.successGreen),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Day completed • Next batch: ${DateHelpers.formatShortDateTime(nextAt)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.successGreen,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+          }
           final rawSec = nextAt != null
               ? nextAt.difference(now).inSeconds.clamp(0, item.delayMinutes * 60)
               : (60 - now.second);
@@ -2643,8 +2680,8 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                               itemBuilder: (ctx, idx) {
                                 final r = email.recipients[idx];
                                 final rStatus = email.recipientStatuses[r];
-                                final sendDt = email.recipientSendTimes[r] ??
-                                    startDt?.add(Duration(minutes: idx * email.delayMinutes));
+                                final isSent = rStatus == 'sent' || (rStatus == null && email.status == 'Success');
+                                final sendDt = isSent ? email.recipientSendTimes[r] : null;
                                 final timeLabel = sendDt == null
                                     ? null
                                     : DateHelpers.formatShortDateTime(

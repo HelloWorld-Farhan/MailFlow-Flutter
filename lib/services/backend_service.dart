@@ -13,12 +13,12 @@ enum CloudStatus { connecting, connected, offline }
 
 class MultiDayPlanItem {
   final String email;
-  final DateTime sendAt;
+  final DateTime? sendAt;
   final String status;
 
   const MultiDayPlanItem({
     required this.email,
-    required this.sendAt,
+    this.sendAt,
     this.status = 'pending',
   });
 }
@@ -432,27 +432,62 @@ class BackendService {
     return out;
   }
 
-  /// Builds a day-by-day schedule breakdown for multi-day PDF campaigns, either from
-  /// live `recipientSendTimes` (when already scheduled) or simulated with `reservedByDate`.
+  /// Builds a day-by-day schedule breakdown for multi-day PDF campaigns, using real
+  /// `sent_at` timestamps for sent recipients and leaving pending times blank until sent.
   static List<MultiDayPlanDay> buildMultiDayPlan(
     ScheduledEmail email, {
     Map<String, int> reservedByDate = const {},
     int maxDailyPerSender = 50,
   }) {
-    if (email.recipientSendTimes.isNotEmpty) {
-      final byDate = <String, List<MultiDayPlanItem>>{};
+    final dailyLimit = (email.dailyLimit > 0 ? email.dailyLimit : 40).clamp(1, maxDailyPerSender);
+    final skipWeekends = !email.forceWeekend && email.type != 'Single';
+    final byDate = <String, List<MultiDayPlanItem>>{};
+
+    if (email.recipientStatuses.isNotEmpty || email.recipientSendTimes.isNotEmpty) {
+      final unsent = <String>[];
       for (final r in email.recipients) {
-        final dt = email.recipientSendTimes[r];
-        if (dt == null) continue;
-        final dmy = DateHelpers.formatDmy(dt);
-        byDate.putIfAbsent(dmy, () => []).add(
-              MultiDayPlanItem(
-                email: r,
-                sendAt: dt,
-                status: email.recipientStatuses[r] ?? 'pending',
-              ),
-            );
+        final st = email.recipientStatuses[r] ?? 'pending';
+        final dt = st == 'sent' ? email.recipientSendTimes[r] : null;
+        if (st == 'sent' && dt != null) {
+          final dmy = DateHelpers.formatDmy(dt);
+          byDate.putIfAbsent(dmy, () => []).add(
+                MultiDayPlanItem(email: r, sendAt: dt, status: st),
+              );
+        } else {
+          unsent.add(r);
+        }
       }
+
+      if (unsent.isNotEmpty) {
+        final baseStart = email.nextSendAt ??
+            parseScheduleDateTime(email.scheduledDate, email.scheduledTime) ??
+            DateTime.now();
+        final now = DateTime.now();
+        var cursor = baseStart.isBefore(now) ? DateTime(now.year, now.month, now.day) : DateTime(baseStart.year, baseStart.month, baseStart.day);
+        var idx = 0;
+        while (idx < unsent.length) {
+          if (skipWeekends && (cursor.weekday == DateTime.saturday || cursor.weekday == DateTime.sunday)) {
+            cursor = cursor.add(const Duration(days: 1));
+            continue;
+          }
+          final dmy = DateHelpers.formatDmy(cursor);
+          final sentOnDay = byDate[dmy]?.length ?? 0;
+          final alreadyUsed = reservedByDate[dmy] ?? sentOnDay;
+          final effectiveUsed = alreadyUsed > sentOnDay ? alreadyUsed : sentOnDay;
+          final cap = (dailyLimit - sentOnDay).clamp(0, (maxDailyPerSender - effectiveUsed).clamp(0, dailyLimit));
+          final list = byDate.putIfAbsent(dmy, () => []);
+          for (int slot = 0; slot < cap && idx < unsent.length; slot++) {
+            final r = unsent[idx++];
+            list.add(MultiDayPlanItem(
+              email: r,
+              sendAt: null,
+              status: email.recipientStatuses[r] ?? 'pending',
+            ));
+          }
+          cursor = cursor.add(const Duration(days: 1));
+        }
+      }
+
       final sortedKeys = byDate.keys.toList()
         ..sort((a, b) {
           final da = DateHelpers.parseDmy(a);
@@ -465,20 +500,23 @@ class BackendService {
           MultiDayPlanDay(
             dayNumber: i + 1,
             dateDmy: sortedKeys[i],
-            items: byDate[sortedKeys[i]]!..sort((x, y) => x.sendAt.compareTo(y.sendAt)),
+            items: byDate[sortedKeys[i]]!
+              ..sort((x, y) {
+                if (x.sendAt != null && y.sendAt != null) return x.sendAt!.compareTo(y.sendAt!);
+                if (x.sendAt != null) return -1;
+                if (y.sendAt != null) return 1;
+                return 0;
+              }),
           ),
       ];
     }
 
     final startDt = parseScheduleDateTime(email.scheduledDate, email.scheduledTime) ?? DateTime.now();
-    final dailyLimit = (email.dailyLimit > 0 ? email.dailyLimit : 40).clamp(1, maxDailyPerSender);
-    final delay = email.delayMinutes.clamp(0, 120);
     var dayStart = startDt;
     final days = <MultiDayPlanDay>[];
     var idx = 0;
     var dayNum = 1;
 
-    final skipWeekends = !email.forceWeekend && email.type != 'Single';
     while (idx < email.recipients.length) {
       if (skipWeekends &&
           (dayStart.weekday == DateTime.saturday || dayStart.weekday == DateTime.sunday)) {
@@ -490,9 +528,7 @@ class BackendService {
       final cap = (maxDailyPerSender - alreadyUsed).clamp(0, dailyLimit);
       final items = <MultiDayPlanItem>[];
       for (int slot = 0; slot < cap && idx < email.recipients.length; slot++) {
-        final zeroDelayMin = delay == 0 ? (slot ~/ 15) : 0;
-        final sendAt = dayStart.add(Duration(minutes: slot * delay + zeroDelayMin));
-        items.add(MultiDayPlanItem(email: email.recipients[idx], sendAt: sendAt, status: 'pending'));
+        items.add(MultiDayPlanItem(email: email.recipients[idx], sendAt: null, status: 'pending'));
         idx++;
       }
       if (items.isNotEmpty) {
@@ -530,11 +566,9 @@ class BackendService {
       }
       if (js == 'sending') {
         statuses[email] = 'inProcess';
-        if (scheduledDt != null) sendTimes[email] = scheduledDt;
       } else if (js == 'failed') {
         final err = (jm['error_message'] ?? '').toString();
         statuses[email] = err.isNotEmpty ? 'failed ($err)' : 'failed';
-        if (scheduledDt != null) sendTimes[email] = scheduledDt;
       } else if (js == 'sent') {
         statuses[email] = 'sent';
         final exact = sentDt ?? scheduledDt;
@@ -542,7 +576,6 @@ class BackendService {
       } else {
         statuses[email] = 'pending';
         if (scheduledDt != null) {
-          sendTimes[email] = scheduledDt;
           nextSendAt ??= scheduledDt;
         }
       }
@@ -552,12 +585,17 @@ class BackendService {
     if (rawStatus == 'Completed') {
       uiStatus = 'Success';
     } else if (rawStatus == 'Running') {
-      if (isMerged) {
+      final now = DateTime.now();
+      final isNextFutureDay = nextSendAt != null &&
+          DateTime(nextSendAt.year, nextSendAt.month, nextSendAt.day)
+              .isAfter(DateTime(now.year, now.month, now.day));
+      if (isMerged || rawType == 'PDF') {
         final day = dailyLimit > 0 ? (sent / dailyLimit).ceil().clamp(1, 999) : 1;
-        uiStatus = 'Merge Day $day: $sent/$total sent';
-      } else if (rawType == 'PDF') {
-        final day = dailyLimit > 0 ? (sent / dailyLimit).ceil().clamp(1, 999) : 1;
-        uiStatus = 'Day $day: $sent/$total sent';
+        if (isNextFutureDay && sent > 0) {
+          uiStatus = '${isMerged ? 'Merge ' : ''}Day $day Done • Next ${DateHelpers.formatShortDateTime(nextSendAt)}';
+        } else {
+          uiStatus = '${isMerged ? 'Merge ' : ''}Day $day: $sent/$total sent';
+        }
       } else {
         uiStatus = 'Doing it... ($sent/$total)';
       }

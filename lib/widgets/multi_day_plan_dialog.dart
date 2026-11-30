@@ -140,14 +140,30 @@ Future<bool?> showMultiDayPlanDialog(
                         itemBuilder: (_, idx) {
                           final day = days[idx];
                           final isExpanded = expandedDays.contains(idx);
-                          final firstTime = DateHelpers.formatTime(day.items.first.sendAt);
-                          final lastTime = DateHelpers.formatTime(day.items.last.sendAt);
+                          final sentTimes = day.items
+                              .where((i) => i.status == 'sent' && i.sendAt != null)
+                              .map((i) => i.sendAt!)
+                              .toList()
+                            ..sort();
                           final sentCount = day.sentCount;
-                          final allSent = sentCount == day.items.length;
+                          final allSent = day.items.isNotEmpty && sentCount == day.items.length;
                           final dayColor = allSent
                               ? AppTheme.successGreen
                               : (sentCount > 0 ? AppTheme.primaryBlue : accent);
                           final wd = DateHelpers.weekdayName(day.dateDmy);
+
+                          String? dayTimingLabel;
+                          if (allSent && sentTimes.isNotEmpty) {
+                            final startStr = DateHelpers.formatTime(sentTimes.first);
+                            final endStr = DateHelpers.formatTime(sentTimes.last);
+                            final dur = sentTimes.last.difference(sentTimes.first);
+                            final durLabel = dur.inHours > 0
+                                ? '${dur.inHours}h ${dur.inMinutes % 60}m'
+                                : (dur.inMinutes > 0 ? '${dur.inMinutes}m ${dur.inSeconds % 60}s' : '${dur.inSeconds}s');
+                            dayTimingLabel = 'Start: $startStr • End: $endStr • Total: $durLabel';
+                          } else if (sentTimes.isNotEmpty) {
+                            dayTimingLabel = 'Started: ${DateHelpers.formatTime(sentTimes.first)} • In progress';
+                          }
 
                           return Container(
                             decoration: BoxDecoration(
@@ -206,14 +222,16 @@ Future<bool?> showMultiDayPlanDialog(
                                                   color: AppTheme.textPrimary(ctx),
                                                 ),
                                               ),
-                                              Text(
-                                                '$firstTime → $lastTime',
-                                                style: TextStyle(
-                                                  fontFamily: 'Inter',
-                                                  fontSize: 11,
-                                                  color: AppTheme.textSecondary(ctx),
+                                              if (dayTimingLabel != null)
+                                                Text(
+                                                  dayTimingLabel,
+                                                  style: TextStyle(
+                                                    fontFamily: 'Inter',
+                                                    fontSize: 11,
+                                                    color: allSent ? AppTheme.successGreen : AppTheme.textSecondary(ctx),
+                                                    fontWeight: allSent ? FontWeight.w600 : FontWeight.normal,
+                                                  ),
                                                 ),
-                                              ),
                                             ],
                                           ),
                                         ),
@@ -280,15 +298,16 @@ Future<bool?> showMultiDayPlanDialog(
                                                 ),
                                               ),
                                               const SizedBox(width: 8),
-                                              Text(
-                                                DateHelpers.formatTime(item.sendAt, withSeconds: isSent),
-                                                style: TextStyle(
-                                                  fontFamily: 'Inter',
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: itemColor,
+                                              if (isSent && item.sendAt != null)
+                                                Text(
+                                                  DateHelpers.formatTime(item.sendAt!, withSeconds: true),
+                                                  style: TextStyle(
+                                                    fontFamily: 'Inter',
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: itemColor,
+                                                  ),
                                                 ),
-                                              ),
                                             ],
                                           ),
                                         );
