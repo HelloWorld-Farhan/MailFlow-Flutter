@@ -55,6 +55,27 @@ jobs:
             fi
           fi
 
+      - name: Configure Gradle Maven Mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          gradle.beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+              }
+            }
+            repositories {
+              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+            }
+          }
+          EOF
+
       - name: Build Android APK
         env:
           MAILFLOW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
