@@ -63,15 +63,15 @@ jobs:
             settings.pluginManagement.repositories {
               maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
             }
+            settings.dependencyResolutionManagement.repositories {
+              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
+            }
           }
           allprojects {
             buildscript {
               repositories {
                 maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
               }
-            }
-            repositories {
-              maven { url = 'https://maven-central.storage-download.googleapis.com/maven2' }
             }
           }
           EOF
