@@ -20,6 +20,7 @@ import '../utils/date_input_formatter.dart';
 import '../utils/time_input_formatter.dart';
 import '../utils/pdf_parser.dart';
 import '../theme/app_theme.dart';
+import 'app_settings_screen.dart';
 import 'settings_screen.dart';
 import 'email_limit_screen.dart';
 import '../models/template_item.dart';
@@ -783,14 +784,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                                           size: 22,
                                         )
                                       : _hasUpdate
-                                          ? Icon(
-                                              Icons.download_rounded,
+                                          ? ClipRect(
                                               key: const ValueKey('upd_avail'),
-                                              color: accent,
-                                              size: 22,
+                                              child: Icon(Icons.arrow_downward_rounded, color: accent, size: 22)
+                                                  .animate(onPlay: (c) => c.repeat())
+                                                  .fadeIn(duration: 160.ms, curve: Curves.easeOut)
+                                                  .moveY(begin: -8, end: 8, duration: 760.ms, curve: Curves.easeInOut)
+                                                  .fadeOut(delay: 580.ms, duration: 180.ms),
                                             )
-                                              .animate(onPlay: (c) => c.repeat())
-                                              .moveY(begin: -3, end: 3, duration: 700.ms, curve: Curves.easeInOut)
                                           : Icon(
                                               Icons.system_update_alt_rounded,
                                               key: const ValueKey('upd_idle'),
@@ -820,49 +821,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                 icon: Icon(Icons.data_usage_rounded, color: AppTheme.textSecondary(context), size: 22),
                 tooltip: 'Email Limits',
                 onPressed: () => Navigator.push(context, BlurredPageRoute(builder: (_) => const EmailLimitScreen())),
-              ),
-              ValueListenableBuilder<ThemeMode>(
-                valueListenable: AppTheme.themeModeNotifier,
-                builder: (context, mode, _) {
-                  final IconData icon;
-                  final String tooltip;
-                  final ThemeMode nextMode;
-                  switch (mode) {
-                    case ThemeMode.light:
-                      icon = Icons.light_mode_rounded;
-                      tooltip = 'Theme: Light (tap for Dark)';
-                      nextMode = ThemeMode.dark;
-                    case ThemeMode.dark:
-                      icon = Icons.dark_mode_rounded;
-                      tooltip = 'Theme: Dark (tap for System)';
-                      nextMode = ThemeMode.system;
-                    case ThemeMode.system:
-                      icon = Icons.brightness_auto_rounded;
-                      tooltip = 'Theme: System Auto (tap for Light)';
-                      nextMode = ThemeMode.light;
-                  }
-                  return IconButton(
-                    tooltip: tooltip,
-                    onPressed: () => AppTheme.setThemeMode(nextMode),
-                    icon: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 280),
-                      switchInCurve: Curves.easeOutBack,
-                      switchOutCurve: Curves.easeIn,
-                      transitionBuilder: (child, anim) => RotationTransition(
-                        turns: Tween(begin: 0.78, end: 1.0).animate(anim),
-                        child: ScaleTransition(scale: anim, child: child),
-                      ),
-                      child: Icon(
-                        icon,
-                        key: ValueKey(mode),
-                        color: mode == ThemeMode.dark
-                            ? AppTheme.lightBlue
-                            : (mode == ThemeMode.light ? AppTheme.warningAmber : AppTheme.textSecondary(context)),
-                        size: 22,
-                      ),
-                    ),
-                  );
-                },
               ),
               PopupMenuButton<String>(
                 icon: ValueListenableBuilder<CloudStatus>(
@@ -923,7 +881,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                     );
                   }
                   if (val == 'contacts') _showAllContacts();
-                  if (val == 'settings') Navigator.push(context, BlurredPageRoute(builder: (_) => const SettingsScreen()));
+                  if (val == 'templates') Navigator.push(context, BlurredPageRoute(builder: (_) => const SettingsScreen()));
+                  if (val == 'app_settings') Navigator.push(context, BlurredPageRoute(builder: (_) => const AppSettingsScreen()));
                 },
                 itemBuilder: (context) => [
                   PopupMenuItem(
@@ -978,12 +937,23 @@ class _DashboardScreenState extends State<DashboardScreen>
                     ),
                   ),
                   PopupMenuItem(
-                    value: 'settings',
+                    value: 'templates',
+                    child: Row(
+                      children: [
+                        Icon(Icons.article_outlined, color: AppTheme.textSecondary(context), size: 18),
+                        const SizedBox(width: 10),
+                        Text('Templates',
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.textPrimary(context))),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'app_settings',
                     child: Row(
                       children: [
                         Icon(Icons.settings_outlined, color: AppTheme.textSecondary(context), size: 18),
                         const SizedBox(width: 10),
-                        Text('Settings & Templates',
+                        Text('Settings',
                             style: TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.textPrimary(context))),
                       ],
                     ),

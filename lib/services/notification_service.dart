@@ -170,8 +170,6 @@ class NotificationService {
   static const String _postedProgressKeyPref = 'notif_posted_progress_key';
   static const String _dismissedProgressKeyPref = 'notif_dismissed_progress_key';
   static const String _lastEventsMapPref = 'notif_last_events_map';
-  static String? _lastProgressActiveKey;
-  static bool _userDismissedActiveProgress = false;
   static bool _clearedSummaryThisSession = false;
 
   static Future<Map<String, String>> _loadPersistedEvents() async {
@@ -196,6 +194,22 @@ class NotificationService {
     } catch (_) {}
   }
   static const String updatePayload = 'app_update';
+  static const String prefSoundKey = 'notif_sound_enabled';
+  static const String prefVibrationKey = 'notif_vibration_enabled';
+  static const String prefAlertsKey = 'notif_alerts_enabled';
+
+  static Future<({bool sound, bool vibration, bool alerts})> _loadNotifPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (
+        sound: prefs.getBool(prefSoundKey) ?? true,
+        vibration: prefs.getBool(prefVibrationKey) ?? true,
+        alerts: prefs.getBool(prefAlertsKey) ?? true,
+      );
+    } catch (_) {
+      return (sound: true, vibration: true, alerts: true);
+    }
+  }
 
   static Color get _notifAccentColor {
     final mode = AppTheme.themeModeNotifier.value;
@@ -305,63 +319,15 @@ class NotificationService {
       }
     }
 
-    final hadTerminalEvent = events.any(
-      (e) => e.kind == CampaignEventKind.completed || e.kind == CampaignEventKind.failed,
-    );
-    if (active.isEmpty && !hadTerminalEvent && !_clearedSummaryThisSession) {
+    // Always cancel any legacy consolidated progress notification so Android never keeps a sticky progress bar.
+    if (!_clearedSummaryThisSession) {
       _clearedSummaryThisSession = true;
-      _lastProgressActiveKey = null;
-      _userDismissedActiveProgress = false;
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove(_postedProgressKeyPref);
         await prefs.remove(_dismissedProgressKeyPref);
       } catch (_) {}
       await cancelNotification(_parallelSummaryId);
-    }
-
-    if (monitor.shouldUpdateProgress(active)) {
-      SharedPreferences? prefs;
-      try {
-        prefs = await SharedPreferences.getInstance();
-      } catch (_) {}
-
-      if (active.isNotEmpty) {
-        _clearedSummaryThisSession = false;
-        final activeKey = active.map((e) => e.id).join(',');
-        final persistedDismissed = prefs?.getString(_dismissedProgressKeyPref);
-        final persistedPosted = prefs?.getString(_postedProgressKeyPref);
-
-        if (persistedDismissed == activeKey) {
-          _lastProgressActiveKey = activeKey;
-          _userDismissedActiveProgress = true;
-        } else if (activeKey != _lastProgressActiveKey && persistedPosted != activeKey) {
-          _lastProgressActiveKey = activeKey;
-          _userDismissedActiveProgress = false;
-        } else if (_isAndroid && !_userDismissedActiveProgress) {
-          try {
-            final android = _notificationsPlugin
-                .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-            final current = await android?.getActiveNotifications();
-            if (current != null && !current.any((n) => n.id == _parallelSummaryId)) {
-              _userDismissedActiveProgress = true;
-              await prefs?.setString(_dismissedProgressKeyPref, activeKey);
-            }
-          } catch (_) {}
-        }
-        if (!_userDismissedActiveProgress) {
-          await showConsolidatedActiveNotification(active);
-          await prefs?.setString(_postedProgressKeyPref, activeKey);
-        }
-      } else {
-        _lastProgressActiveKey = null;
-        _userDismissedActiveProgress = false;
-        await prefs?.remove(_postedProgressKeyPref);
-        await prefs?.remove(_dismissedProgressKeyPref);
-        if (!hadTerminalEvent) {
-          await cancelNotification(_parallelSummaryId);
-        }
-      }
     }
 
     return events;
@@ -493,6 +459,8 @@ class NotificationService {
     int parallelCount = 1,
   }) async {
     if (!_isSupported) return;
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await _loadPersistedEvents();
     if (_lastNotifiedEventById[email.id] == 'started') return;
     await _savePersistedEvent(email.id, 'started');
@@ -509,23 +477,23 @@ class NotificationService {
         channelDescription: 'Plays system sound when automated email sending begins',
         importance: Importance.max,
         priority: Priority.high,
-        playSound: true,
-        enableVibration: true,
+        playSound: prefs.sound,
+        enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
         color: _notifAccentColor,
       ),
-      iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
-      macOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
+      iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
+      macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
       windows: WindowsNotificationDetails(
-        audio: WindowsNotificationAudio.preset(sound: WindowsNotificationSound.mail),
+        audio: prefs.sound ? WindowsNotificationAudio.preset(sound: WindowsNotificationSound.mail) : WindowsNotificationAudio.silent(),
         subtitle: email.senderEmail,
       ),
     );
 
     await cancelExactCampaignAlarms(email.id);
     await _notificationsPlugin.show(
-      id: _parallelSummaryId,
+      id: _campaignNotifId(email.id),
       title: 'Sending Started: $name',
       body: 'Dispatching $total recipient${total == 1 ? '' : 's'}$parallelNote',
       notificationDetails: details,
@@ -609,6 +577,8 @@ class NotificationService {
     int parallelRemaining = 0,
   }) async {
     if (!_isSupported) return;
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await _loadPersistedEvents();
     final key = failed ? 'failed:${email.status}' : 'completed';
     if (_lastNotifiedEventById[email.id] == key) return;
@@ -629,23 +599,23 @@ class NotificationService {
         channelDescription: 'Plays system sound when an email campaign finishes',
         importance: Importance.max,
         priority: Priority.high,
-        playSound: true,
-        enableVibration: true,
+        playSound: prefs.sound,
+        enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
         color: _notifAccentColor,
       ),
-      iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
-      macOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
+      iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
+      macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
       windows: WindowsNotificationDetails(
-        audio: WindowsNotificationAudio.preset(sound: WindowsNotificationSound.defaultSound),
+        audio: prefs.sound ? WindowsNotificationAudio.preset(sound: WindowsNotificationSound.defaultSound) : WindowsNotificationAudio.silent(),
         subtitle: email.senderEmail,
       ),
     );
 
     await cancelExactCampaignAlarms(email.id);
     await _notificationsPlugin.show(
-      id: parallelRemaining > 0 ? _campaignNotifId(email.id) : _parallelSummaryId,
+      id: _campaignNotifId(email.id),
       title: failed ? 'Failed: $name' : 'Done: $name',
       body: failed
           ? '${email.status}$stillRunning'
