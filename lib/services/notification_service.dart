@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
@@ -58,8 +59,12 @@ class SendNotificationMonitor {
     final nextAt = email.nextSendAt;
     if (nextAt == null) return false;
     final now = DateTime.now();
-    return DateTime(nextAt.year, nextAt.month, nextAt.day)
-        .isAfter(DateTime(now.year, now.month, now.day));
+    if (DateTime(nextAt.year, nextAt.month, nextAt.day)
+        .isAfter(DateTime(now.year, now.month, now.day))) {
+      return true;
+    }
+    final maxExpectedGapSec = (email.delayMinutes * 60) + 180;
+    return nextAt.difference(now).inSeconds > maxExpectedGapSec;
   }
 
   static String? currentRecipient(ScheduledEmail email) {
@@ -164,8 +169,31 @@ class NotificationService {
   static const int _parallelSummaryId = 1998;
   static const String _postedProgressKeyPref = 'notif_posted_progress_key';
   static const String _dismissedProgressKeyPref = 'notif_dismissed_progress_key';
+  static const String _lastEventsMapPref = 'notif_last_events_map';
   static String? _lastProgressActiveKey;
   static bool _userDismissedActiveProgress = false;
+
+  static Future<Map<String, String>> _loadPersistedEvents() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_lastEventsMapPref);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw) as Map<String, dynamic>;
+        for (final e in decoded.entries) {
+          _lastNotifiedEventById.putIfAbsent(e.key, () => e.value.toString());
+        }
+      }
+    } catch (_) {}
+    return _lastNotifiedEventById;
+  }
+
+  static Future<void> _savePersistedEvent(String campaignId, String eventKey) async {
+    _lastNotifiedEventById[campaignId] = eventKey;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_lastEventsMapPref, jsonEncode(_lastNotifiedEventById));
+    } catch (_) {}
+  }
   static const String updatePayload = 'app_update';
 
   static Color get _notifAccentColor {
@@ -265,11 +293,12 @@ class NotificationService {
       }
     }
 
+    await _loadPersistedEvents();
     for (final e in emails) {
       if (SendNotificationMonitor.isWaitingNextDay(e) && e.sentCount > 0) {
         final dayKey = 'day_done:${e.id}:${e.sentCount}';
         if (_lastNotifiedEventById[e.id] != dayKey) {
-          _lastNotifiedEventById[e.id] = dayKey;
+          await _savePersistedEvent(e.id, dayKey);
           await showDayBatchCompletedNotification(e);
         }
       }
@@ -450,8 +479,9 @@ class NotificationService {
     int parallelCount = 1,
   }) async {
     if (!_isSupported) return;
+    await _loadPersistedEvents();
     if (_lastNotifiedEventById[email.id] == 'started') return;
-    _lastNotifiedEventById[email.id] = 'started';
+    await _savePersistedEvent(email.id, 'started');
 
     await initialize();
     final name = _labelFor(email);
@@ -502,7 +532,8 @@ class NotificationService {
     final now = DateTime.now();
     final lines = active.map((e) {
       final nextSec = e.nextSendAt?.difference(now).inSeconds;
-      final nextLabel = (nextSec != null && nextSec > 0) ? ' • Next ${nextSec}s' : '';
+      final maxGap = (e.delayMinutes * 60) + 120;
+      final nextLabel = (nextSec != null && nextSec > 0 && nextSec <= maxGap) ? ' • Next ${nextSec}s' : '';
       return '${_labelFor(e)}: ${e.sentCount}/${e.recipients.length} sent$nextLabel';
     }).toList();
     final title = active.length == 1
@@ -564,9 +595,10 @@ class NotificationService {
     int parallelRemaining = 0,
   }) async {
     if (!_isSupported) return;
+    await _loadPersistedEvents();
     final key = failed ? 'failed:${email.status}' : 'completed';
     if (_lastNotifiedEventById[email.id] == key) return;
-    _lastNotifiedEventById[email.id] = key;
+    await _savePersistedEvent(email.id, key);
 
     await initialize();
 

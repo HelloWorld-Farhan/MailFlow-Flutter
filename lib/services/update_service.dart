@@ -395,10 +395,33 @@ class UpdateService {
         return res;
       }
 
-      final response = await openStream(Uri.parse(downloadUrl), existingBytes, 5);
-      if (response.statusCode != 200 && response.statusCode != 206) {
-        await response.drain<void>();
-        throw Exception('Download failed with status ${response.statusCode}');
+      HttpClientResponse? response;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          final res = await openStream(Uri.parse(downloadUrl), existingBytes, 5);
+          if (res.statusCode == 416 && existingBytes > 0) {
+            await res.drain<void>();
+            if (await partFile.exists()) await partFile.delete();
+            existingBytes = 0;
+            continue;
+          }
+          if (res.statusCode != 200 && res.statusCode != 206) {
+            await res.drain<void>();
+            throw Exception('Download failed with status ${res.statusCode}');
+          }
+          response = res;
+          break;
+        } catch (e) {
+          if (attempt == 2) rethrow;
+          if (existingBytes > 0 && await partFile.exists()) {
+            await partFile.delete();
+            existingBytes = 0;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+        }
+      }
+      if (response == null) {
+        throw Exception('Unable to connect to download server.');
       }
 
       final isResumed = response.statusCode == 206 && existingBytes > 0;

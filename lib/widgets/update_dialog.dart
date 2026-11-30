@@ -1,6 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'glass_widgets.dart';
@@ -152,6 +153,80 @@ class _UpdateDialogState extends State<UpdateDialog> {
       downloadUrl: downloadUrl,
       version: release?.version ?? 'New',
     );
+  }
+
+  static String _formatReleaseNotesHtml(String raw) {
+    final lines = raw.replaceAll('\r\n', '\n').split('\n');
+    final out = StringBuffer();
+    bool inList = false;
+
+    String escapeHtml(String s) => s
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+
+    String inlineFormat(String s) {
+      var t = escapeHtml(s);
+      // Remove any GitHub URLs or repo references while preserving user-facing text.
+      t = t.replaceAll(RegExp(r'https?://github\.com/[^\s<)]+', caseSensitive: false), '');
+      t = t.replaceAll(RegExp(r'HelloWorld-Farhan/[^\s<)]+', caseSensitive: false), '');
+      t = t.replaceAll(RegExp(r'\b[a-f0-9]{7,40}\b'), '');
+      t = t.replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => '<strong>${m.group(1)}</strong>');
+      t = t.replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => '<code>${m.group(1)}</code>');
+      return t.trim();
+    }
+
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.isEmpty) {
+        if (inList) {
+          out.write('</ul>');
+          inList = false;
+        }
+        continue;
+      }
+      final lower = line.toLowerCase();
+      if (lower.contains('full changelog') ||
+          lower.contains('github.com') ||
+          lower.contains('helloworld-farhan')) {
+        continue;
+      }
+      if (line.startsWith('<') && line.endsWith('>')) {
+        if (inList) {
+          out.write('</ul>');
+          inList = false;
+        }
+        out.write(line);
+        continue;
+      }
+      if (line.startsWith('### ') || line.startsWith('## ') || line.startsWith('# ')) {
+        if (inList) {
+          out.write('</ul>');
+          inList = false;
+        }
+        final heading = inlineFormat(line.replaceFirst(RegExp(r'^#+\s*'), ''));
+        if (heading.isNotEmpty) out.write('<p><strong>$heading</strong></p>');
+        continue;
+      }
+      if (line.startsWith('- ') || line.startsWith('* ') || line.startsWith('• ')) {
+        if (!inList) {
+          out.write('<ul style="margin:4px 0;padding-left:18px;">');
+          inList = true;
+        }
+        final item = inlineFormat(line.substring(2));
+        if (item.isNotEmpty) out.write('<li style="margin-bottom:4px;">$item</li>');
+        continue;
+      }
+      if (inList) {
+        out.write('</ul>');
+        inList = false;
+      }
+      final formatted = inlineFormat(line);
+      if (formatted.isNotEmpty) out.write('<p style="margin:0 0 6px 0;">$formatted</p>');
+    }
+    if (inList) out.write('</ul>');
+    final html = out.toString().trim();
+    return html.isEmpty ? '<p>Performance improvements, stability enhancements, and bug fixes.</p>' : html;
   }
 
   String _formatBytes(int bytes) {
@@ -340,11 +415,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
                       children: [
                         Text(
                           'New Version Available: v${release.version}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'Outfit',
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
-                            color: AppTheme.textDark,
+                            color: AppTheme.textPrimary(context),
                           ),
                         ),
                         if (release.platformAssetSize > 0)
@@ -390,13 +465,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: AppTheme.border(context)),
               ),
-              child: Text(
-                release.body.trim().isEmpty ? 'Performance improvements and bug fixes.' : release.body,
-                style: TextStyle(
+              child: HtmlWidget(
+                _formatReleaseNotesHtml(release.body),
+                textStyle: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13,
                   color: AppTheme.textPrimary(context),
-                  height: 1.4,
+                  height: 1.45,
                 ),
               ),
             ),
@@ -541,7 +616,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
             ),
             const SizedBox(height: 14),
             Text(
-              'Update Check Failed',
+              _wasDownloadError ? 'Download Failed' : 'Update Check Failed',
               style: TextStyle(
                 fontFamily: 'Outfit',
                 fontSize: 17,
