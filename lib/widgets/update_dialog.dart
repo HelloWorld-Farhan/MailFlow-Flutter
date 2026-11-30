@@ -416,7 +416,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     ClipRect(
                       child: const Icon(Icons.arrow_downward_rounded, size: 17, color: AppTheme.primaryBlue)
                           .animate(onPlay: (c) => c.repeat())
-                          .moveY(begin: -5, end: 5, duration: 750.ms, curve: Curves.easeInOut),
+                          .fadeIn(duration: 160.ms, curve: Curves.easeOut)
+                          .moveY(begin: -8, end: 8, duration: 760.ms, curve: Curves.easeInOut)
+                          .fadeOut(delay: 580.ms, duration: 180.ms),
                     ),
                     const SizedBox(width: 6),
                     Text(

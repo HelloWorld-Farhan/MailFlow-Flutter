@@ -53,6 +53,15 @@ class SendNotificationMonitor {
 
   static bool isFailedStatus(String status) => status.startsWith('Failed');
 
+  static bool isWaitingNextDay(ScheduledEmail email) {
+    if (email.status.contains('Done •')) return true;
+    final nextAt = email.nextSendAt;
+    if (nextAt == null) return false;
+    final now = DateTime.now();
+    return DateTime(nextAt.year, nextAt.month, nextAt.day)
+        .isAfter(DateTime(now.year, now.month, now.day));
+  }
+
   static String? currentRecipient(ScheduledEmail email) {
     for (final entry in email.recipientStatuses.entries) {
       if (entry.value == 'inProcess') return entry.key;
@@ -236,7 +245,11 @@ class NotificationService {
     List<ScheduledEmail> emails,
   ) async {
     final events = monitor.evaluate(emails);
-    final active = emails.where((e) => SendNotificationMonitor.isActiveStatus(e.status)).toList();
+    final active = emails
+        .where((e) =>
+            SendNotificationMonitor.isActiveStatus(e.status) &&
+            !SendNotificationMonitor.isWaitingNextDay(e))
+        .toList();
 
     for (final ev in events) {
       if (ev.kind == CampaignEventKind.started) {
@@ -249,6 +262,16 @@ class NotificationService {
           failed: true,
           parallelRemaining: active.length,
         );
+      }
+    }
+
+    for (final e in emails) {
+      if (SendNotificationMonitor.isWaitingNextDay(e) && e.sentCount > 0) {
+        final dayKey = 'day_done:${e.id}:${e.sentCount}';
+        if (_lastNotifiedEventById[e.id] != dayKey) {
+          _lastNotifiedEventById[e.id] = dayKey;
+          await showDayBatchCompletedNotification(e);
+        }
       }
     }
 
@@ -589,6 +612,39 @@ class NotificationService {
   static Future<void> cancelNotification(int id) async {
     if (!_isSupported || !_isInitialized) return;
     await _notificationsPlugin.cancel(id: id);
+  }
+
+  static Future<void> showDayBatchCompletedNotification(ScheduledEmail email) async {
+    if (!_isSupported) return;
+    await initialize();
+    final name = _labelFor(email);
+    final nextStr = email.nextSendAt != null
+        ? 'Next batch: ${email.nextSendAt!.day.toString().padLeft(2, '0')}/${email.nextSendAt!.month.toString().padLeft(2, '0')} '
+          '${(email.nextSendAt!.hour % 12 == 0 ? 12 : email.nextSendAt!.hour % 12).toString().padLeft(2, '0')}:'
+          '${email.nextSendAt!.minute.toString().padLeft(2, '0')} ${email.nextSendAt!.hour < 12 ? 'AM' : 'PM'}'
+        : 'Shifted to next working day';
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'mailflow_sending_done',
+        'Mail Sending Completed',
+        channelDescription: 'Plays system sound when an email campaign or daily batch finishes',
+        importance: Importance.high,
+        priority: Priority.high,
+        playSound: true,
+        ongoing: false,
+        autoCancel: true,
+        color: _notifAccentColor,
+      ),
+      iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
+      macOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
+    );
+    await _notificationsPlugin.show(
+      id: _campaignNotifId(email.id),
+      title: 'Day Batch Completed: $name',
+      body: '${email.sentCount}/${email.recipients.length} sent • $nextStr',
+      notificationDetails: details,
+      payload: email.id,
+    );
   }
 
   /// Clears deduplication state when a user explicitly resets/resends a campaign.

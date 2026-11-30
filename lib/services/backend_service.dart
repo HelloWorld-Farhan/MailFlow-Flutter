@@ -365,10 +365,11 @@ class BackendService {
         }
       }
     }
-    // Preserve today's locally recorded max so deleting a completed campaign never resets today's quota.
+    // Preserve today's locally recorded max (ignoring corrupted >50 values from earlier cache).
     final localToday = localHistory[todayDmy] ?? const {};
     for (final e in localToday.entries) {
       final key = e.key.trim().toLowerCase();
+      if (e.value > 50) continue;
       if (result.containsKey(key) && e.value > (result[key] ?? 0)) {
         result[key] = e.value;
       }
@@ -396,7 +397,7 @@ class BackendService {
       for (final r in c.recipients) {
         final st = c.recipientStatuses[r] ?? '';
         if (st.startsWith('failed')) continue;
-        final dt = c.recipientSendTimes[r];
+        final dt = c.recipientSendTimes[r] ?? c.scheduledSendTimes[r];
         final dmy = dt != null ? DateHelpers.formatDmy(dt) : c.scheduledDate;
         if (dmy.isNotEmpty) {
           counts[dmy] = (counts[dmy] ?? 0) + 1;
@@ -419,7 +420,7 @@ class BackendService {
       for (final r in c.recipients) {
         final st = c.recipientStatuses[r] ?? '';
         if (st == 'sent' || st.startsWith('failed')) continue;
-        final dt = c.recipientSendTimes[r];
+        final dt = c.recipientSendTimes[r] ?? c.scheduledSendTimes[r];
         final dmy = dt != null ? DateHelpers.formatDmy(dt) : c.scheduledDate;
         final parsed = DateHelpers.parseDmy(dmy);
         if (dmy.isEmpty || (today != null && parsed != null && parsed.isBefore(today))) {
@@ -551,6 +552,7 @@ class BackendService {
     final recipients = <String>[];
     final statuses = <String, String>{};
     final sendTimes = <String, DateTime>{};
+    final scheduledTimes = <String, DateTime>{};
     DateTime? nextSendAt;
     DateTime? latestSentAt;
     for (final j in jobs) {
@@ -560,6 +562,7 @@ class BackendService {
       recipients.add(email);
       final js = (jm['status'] ?? 'pending').toString();
       final scheduledDt = DateTime.tryParse((jm['send_at'] ?? '').toString())?.toLocal();
+      if (scheduledDt != null) scheduledTimes[email] = scheduledDt;
       final sentDt = DateTime.tryParse((jm['sent_at'] ?? '').toString())?.toLocal();
       if (sentDt != null && (latestSentAt == null || sentDt.isAfter(latestSentAt))) {
         latestSentAt = sentDt;
@@ -626,6 +629,7 @@ class BackendService {
       pdfName: row['pdf_name']?.toString(),
       recipientStatuses: statuses,
       recipientSendTimes: sendTimes,
+      scheduledSendTimes: scheduledTimes,
       isMerged: isMerged,
       mergedSourceIds: mergeMeta?['mergedSourceIds'] != null
           ? List<String>.from(mergeMeta!['mergedSourceIds'] as List)

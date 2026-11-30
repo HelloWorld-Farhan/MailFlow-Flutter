@@ -761,8 +761,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                                       ClipRect(
                                         child: Icon(Icons.arrow_downward_rounded, color: accent, size: 14)
                                             .animate(onPlay: (c) => c.repeat())
-                                            .moveY(begin: -6, end: 6, duration: 750.ms, curve: Curves.easeInOut)
-                                            .fadeIn(duration: 180.ms),
+                                            .fadeIn(duration: 160.ms, curve: Curves.easeOut)
+                                            .moveY(begin: -8, end: 8, duration: 760.ms, curve: Curves.easeInOut)
+                                            .fadeOut(delay: 580.ms, duration: 180.ms),
                                       ),
                                     ],
                                   ),

@@ -103,7 +103,6 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
         merged[e.key] = (merged[e.key] ?? 0) + e.value;
       }
 
-      await StorageService.saveDailyLimitsSnapshot(todayKey, merged);
       savedHistory[todayKey] = merged;
       for (final entry in upcomingReserved.entries) {
         if (entry.key == todayKey) continue;

@@ -18,8 +18,10 @@ class ScheduledEmail {
   final String? pdfName;
   // Per-recipient statuses: 'sent', 'failed', 'inProcess', 'pending'
   final Map<String, String> recipientStatuses;
-  // Per-recipient exact send/scheduled timestamp (local time)
+  // Per-recipient exact sent timestamp (local time; blank until sent)
   final Map<String, DateTime> recipientSendTimes;
+  // Per-recipient scheduled wall-clock timestamp (for per-day quota calculation)
+  final Map<String, DateTime> scheduledSendTimes;
 
   // ── Merge / Queue fields ──────────────────────────────────────────────
   /// True if this schedule was created by merging two PDF schedules
@@ -67,6 +69,7 @@ class ScheduledEmail {
     this.pdfName,
     Map<String, String>? recipientStatuses,
     Map<String, DateTime>? recipientSendTimes,
+    Map<String, DateTime>? scheduledSendTimes,
     this.isMerged = false,
     List<String>? mergedSourceIds,
     Map<String, int>? mergeContributions,
@@ -79,6 +82,7 @@ class ScheduledEmail {
     this.completedAt,
   })  : recipientStatuses = recipientStatuses ?? {},
         recipientSendTimes = recipientSendTimes ?? {},
+        scheduledSendTimes = scheduledSendTimes ?? {},
         mergedSourceIds = mergedSourceIds ?? [],
         mergeContributions = mergeContributions ?? {},
         mergeSourceNames = mergeSourceNames ?? {},
@@ -102,6 +106,7 @@ class ScheduledEmail {
     String? pdfName,
     Map<String, String>? recipientStatuses,
     Map<String, DateTime>? recipientSendTimes,
+    Map<String, DateTime>? scheduledSendTimes,
     bool? isMerged,
     List<String>? mergedSourceIds,
     Map<String, int>? mergeContributions,
