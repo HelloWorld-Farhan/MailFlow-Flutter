@@ -172,6 +172,7 @@ class NotificationService {
   static const String _lastEventsMapPref = 'notif_last_events_map';
   static String? _lastProgressActiveKey;
   static bool _userDismissedActiveProgress = false;
+  static bool _clearedSummaryThisSession = false;
 
   static Future<Map<String, String>> _loadPersistedEvents() async {
     try {
@@ -307,6 +308,18 @@ class NotificationService {
     final hadTerminalEvent = events.any(
       (e) => e.kind == CampaignEventKind.completed || e.kind == CampaignEventKind.failed,
     );
+    if (active.isEmpty && !hadTerminalEvent && !_clearedSummaryThisSession) {
+      _clearedSummaryThisSession = true;
+      _lastProgressActiveKey = null;
+      _userDismissedActiveProgress = false;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_postedProgressKeyPref);
+        await prefs.remove(_dismissedProgressKeyPref);
+      } catch (_) {}
+      await cancelNotification(_parallelSummaryId);
+    }
+
     if (monitor.shouldUpdateProgress(active)) {
       SharedPreferences? prefs;
       try {
@@ -314,6 +327,7 @@ class NotificationService {
       } catch (_) {}
 
       if (active.isNotEmpty) {
+        _clearedSummaryThisSession = false;
         final activeKey = active.map((e) => e.id).join(',');
         final persistedDismissed = prefs?.getString(_dismissedProgressKeyPref);
         final persistedPosted = prefs?.getString(_postedProgressKeyPref);
@@ -649,6 +663,7 @@ class NotificationService {
   static Future<void> showDayBatchCompletedNotification(ScheduledEmail email) async {
     if (!_isSupported) return;
     await initialize();
+    await cancelNotification(_parallelSummaryId);
     final name = _labelFor(email);
     final nextStr = email.nextSendAt != null
         ? 'Next batch: ${email.nextSendAt!.day.toString().padLeft(2, '0')}/${email.nextSendAt!.month.toString().padLeft(2, '0')} '
