@@ -197,18 +197,26 @@ class NotificationService {
   static const String prefSoundKey = 'notif_sound_enabled';
   static const String prefVibrationKey = 'notif_vibration_enabled';
   static const String prefAlertsKey = 'notif_alerts_enabled';
+  static const String prefSoundUriKey = 'notif_sound_uri';
+  static const String prefSoundNameKey = 'notif_sound_name';
 
-  static Future<({bool sound, bool vibration, bool alerts})> _loadNotifPrefs() async {
+  static Future<({bool sound, bool vibration, bool alerts, String? soundUri})> _loadNotifPrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       return (
         sound: prefs.getBool(prefSoundKey) ?? true,
         vibration: prefs.getBool(prefVibrationKey) ?? true,
         alerts: prefs.getBool(prefAlertsKey) ?? true,
+        soundUri: prefs.getString(prefSoundUriKey),
       );
     } catch (_) {
-      return (sound: true, vibration: true, alerts: true);
+      return (sound: true, vibration: true, alerts: true, soundUri: null);
     }
+  }
+
+  static String _channelId(String base, String? soundUri) {
+    if (soundUri == null || soundUri.isEmpty) return base;
+    return '${base}_${soundUri.hashCode.abs()}';
   }
 
   static Color get _notifAccentColor {
@@ -296,7 +304,9 @@ class NotificationService {
 
     for (final ev in events) {
       if (ev.kind == CampaignEventKind.started) {
-        await showSendingStartedNotification(ev.email, parallelCount: active.length);
+        if (!SendNotificationMonitor.isWaitingNextDay(ev.email)) {
+          await showSendingStartedNotification(ev.email, parallelCount: active.length);
+        }
       } else if (ev.kind == CampaignEventKind.completed) {
         await showSendingDoneNotification(ev.email, parallelRemaining: active.length);
       } else if (ev.kind == CampaignEventKind.failed) {
@@ -472,15 +482,19 @@ class NotificationService {
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_sending_start',
+        _channelId('mailflow_sending_start_v2', prefs.sound ? prefs.soundUri : null),
         'Mail Sending Started',
         channelDescription: 'Plays system sound when automated email sending begins',
         importance: Importance.max,
         priority: Priority.high,
         playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
         enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
+        showProgress: false,
         color: _notifAccentColor,
       ),
       iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
@@ -594,15 +608,19 @@ class NotificationService {
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_sending_done',
+        _channelId('mailflow_sending_done_v2', prefs.sound ? prefs.soundUri : null),
         'Mail Sending Completed',
         channelDescription: 'Plays system sound when an email campaign finishes',
         importance: Importance.max,
         priority: Priority.high,
         playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
         enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
+        showProgress: false,
         color: _notifAccentColor,
       ),
       iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
@@ -632,8 +650,11 @@ class NotificationService {
 
   static Future<void> showDayBatchCompletedNotification(ScheduledEmail email) async {
     if (!_isSupported) return;
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await initialize();
     await cancelNotification(_parallelSummaryId);
+    await cancelNotification(_campaignNotifId(email.id));
     final name = _labelFor(email);
     final nextStr = email.nextSendAt != null
         ? 'Next batch: ${email.nextSendAt!.day.toString().padLeft(2, '0')}/${email.nextSendAt!.month.toString().padLeft(2, '0')} '
@@ -642,14 +663,19 @@ class NotificationService {
         : 'Shifted to next working day';
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_sending_done',
+        _channelId('mailflow_sending_done_v2', prefs.sound ? prefs.soundUri : null),
         'Mail Sending Completed',
         channelDescription: 'Plays system sound when an email campaign or daily batch finishes',
         importance: Importance.high,
         priority: Priority.high,
-        playSound: true,
+        playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
+        enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
+        showProgress: false,
         color: _notifAccentColor,
       ),
       iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),

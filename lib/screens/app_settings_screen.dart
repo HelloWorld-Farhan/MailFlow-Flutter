@@ -1,14 +1,19 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/notification_service.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_widgets.dart';
 import '../widgets/update_dialog.dart';
+
+const MethodChannel _nativeSettingsChannel = MethodChannel('com.helloworld.mailflow/settings');
 
 class AppSettingsScreen extends StatefulWidget {
   const AppSettingsScreen({super.key});
@@ -21,9 +26,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   bool _soundEnabled = true;
   bool _vibrationEnabled = true;
   bool _alertsEnabled = true;
+  String? _soundUri;
+  String _soundName = 'Default System Sound';
   String _version = '';
   int _grantedPerms = 0;
   int _totalPerms = 4;
+  bool _checkingUpdate = false;
+  UpdateCheckResult? _updateResult;
 
   @override
   void initState() {
@@ -57,9 +66,77 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
       _soundEnabled = prefs.getBool(NotificationService.prefSoundKey) ?? true;
       _vibrationEnabled = prefs.getBool(NotificationService.prefVibrationKey) ?? true;
       _alertsEnabled = prefs.getBool(NotificationService.prefAlertsKey) ?? true;
+      _soundUri = prefs.getString(NotificationService.prefSoundUriKey);
+      _soundName = prefs.getString(NotificationService.prefSoundNameKey) ?? 'Default System Sound';
       _version = ver;
     });
-    await _refreshPermissionSummary();
+    await Future.wait([
+      _refreshPermissionSummary(),
+      _checkUpdateInfo(forceRefresh: false),
+    ]);
+  }
+
+  Future<void> _checkUpdateInfo({bool forceRefresh = true}) async {
+    if (mounted) setState(() => _checkingUpdate = true);
+    final res = await UpdateService.checkForUpdates(forceRefresh: forceRefresh);
+    if (!mounted) return;
+    setState(() {
+      _updateResult = res;
+      _checkingUpdate = false;
+    });
+  }
+
+  Future<void> _pickNotificationSound() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      AppTheme.showThemedSnackBar(context, 'Using Default System Sound');
+      return;
+    }
+    try {
+      final res = await _nativeSettingsChannel.invokeMapMethod<String, dynamic>(
+        'pickNotificationSound',
+        {'existingUri': _soundUri},
+      );
+      if (res == null || !mounted) return;
+      final uri = res['uri']?.toString();
+      final title = (res['title'] ?? 'Default System Sound').toString();
+      final prefs = await SharedPreferences.getInstance();
+      if (uri == null || uri.isEmpty) {
+        await prefs.remove(NotificationService.prefSoundUriKey);
+        await prefs.setString(NotificationService.prefSoundNameKey, 'Default System Sound');
+      } else {
+        await prefs.setString(NotificationService.prefSoundUriKey, uri);
+        await prefs.setString(NotificationService.prefSoundNameKey, title);
+      }
+      if (!mounted) return;
+      setState(() {
+        _soundUri = uri;
+        _soundName = title;
+      });
+      AppTheme.showThemedSnackBar(
+        context,
+        'Notification sound set to $title',
+        icon: Icons.music_note_rounded,
+      );
+    } catch (_) {
+      AppTheme.showThemedSnackBar(
+        context,
+        'Unable to open sound picker on this device',
+        icon: Icons.error_outline_rounded,
+        accentColor: AppTheme.errorRed,
+      );
+    }
+  }
+
+  Future<void> _resetDefaultSound() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(NotificationService.prefSoundUriKey);
+    await prefs.setString(NotificationService.prefSoundNameKey, 'Default System Sound');
+    if (!mounted) return;
+    setState(() {
+      _soundUri = null;
+      _soundName = 'Default System Sound';
+    });
+    AppTheme.showThemedSnackBar(context, 'Reset to Default System Sound', icon: Icons.music_note_rounded);
   }
 
   Future<void> _refreshPermissionSummary() async {
@@ -89,6 +166,8 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   @override
   Widget build(BuildContext context) {
     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+    final release = _updateResult?.latestRelease;
+    final hasUpdate = _updateResult?.hasUpdate == true && release != null;
 
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
@@ -116,7 +195,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           physics: const BouncingScrollPhysics(),
           children: [
-            // ── Appearance / Theme ─────────────────────────────────────
             _sectionHeader(context, 'APPEARANCE'),
             GlassContainer(
               borderRadius: 18,
@@ -141,6 +219,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                               fontWeight: FontWeight.w700,
                               color: AppTheme.textPrimary(context),
                             ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            mode == ThemeMode.system ? 'Phone Default' : (mode == ThemeMode.dark ? 'Dark' : 'Light'),
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 11, fontWeight: FontWeight.w600, color: accent),
                           ),
                         ],
                       ),
@@ -182,7 +265,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
             ).animate().fade(duration: 240.ms).slideY(begin: 0.04, end: 0),
 
             const SizedBox(height: 18),
-            // ── Notifications & Sound ──────────────────────────────────
             _sectionHeader(context, 'NOTIFICATIONS & SOUND'),
             GlassContainer(
               borderRadius: 18,
@@ -211,6 +293,26 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                     onChanged: (v) => _setPref(NotificationService.prefSoundKey, v, () => _soundEnabled = v),
                   ),
                   Divider(height: 1, color: AppTheme.border(context)),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.music_note_rounded, color: accent, size: 20),
+                    title: Text('Alert Tone', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
+                    subtitle: Text(_soundName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: accent, fontWeight: FontWeight.w600)),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_soundUri != null && _soundUri!.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Reset to default',
+                            icon: Icon(Icons.restart_alt_rounded, size: 18, color: AppTheme.textSecondary(context)),
+                            onPressed: _resetDefaultSound,
+                          ),
+                        Icon(Icons.chevron_right_rounded, color: AppTheme.textSecondary(context)),
+                      ],
+                    ),
+                    onTap: _pickNotificationSound,
+                  ),
+                  Divider(height: 1, color: AppTheme.border(context)),
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
                     secondary: Icon(Icons.vibration_rounded, color: accent, size: 20),
@@ -225,7 +327,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
             ).animate().fade(duration: 280.ms, delay: 40.ms).slideY(begin: 0.04, end: 0),
 
             const SizedBox(height: 18),
-            // ── Permissions ────────────────────────────────────────────
             _sectionHeader(context, 'PERMISSIONS'),
             GlassContainer(
               borderRadius: 18,
@@ -270,35 +371,120 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
             ).animate().fade(duration: 300.ms, delay: 80.ms).slideY(begin: 0.04, end: 0),
 
             const SizedBox(height: 18),
-            // ── App & Updates ──────────────────────────────────────────
-            _sectionHeader(context, 'APP & UPDATES'),
+            _sectionHeader(context, 'SOFTWARE UPDATE & FEATURES'),
             GlassContainer(
               borderRadius: 18,
               blurSigma: 10,
               color: AppTheme.cardBg(context),
-              padding: EdgeInsets.zero,
-              child: ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                leading: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(12),
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: (hasUpdate ? AppTheme.primaryBlue : AppTheme.successGreen).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          hasUpdate ? Icons.rocket_launch_rounded : Icons.verified_rounded,
+                          color: hasUpdate ? accent : AppTheme.successGreen,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              hasUpdate
+                                  ? 'Update Available: v${release.version}'
+                                  : 'MailFlow ${_version.isNotEmpty ? 'v$_version' : ''}',
+                              style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.textPrimary(context)),
+                            ),
+                            Text(
+                              _checkingUpdate
+                                  ? 'Checking latest release...'
+                                  : (_updateResult?.errorMessage ?? (hasUpdate ? 'Current: v${_updateResult!.currentVersion}' : 'You are on the latest version')),
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12,
+                                color: hasUpdate ? accent : AppTheme.textSecondary(context),
+                                fontWeight: hasUpdate ? FontWeight.w600 : FontWeight.normal,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_checkingUpdate)
+                        const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                    ],
                   ),
-                  child: Icon(Icons.system_update_rounded, color: accent, size: 22),
-                ),
-                title: Text(
-                  'Software Update',
-                  style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.textPrimary(context)),
-                ),
-                subtitle: Text(
-                  _version.isNotEmpty ? 'Current version: v$_version' : 'Check for latest release',
-                  style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context)),
-                ),
-                trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.textSecondary(context)),
-                onTap: () => UpdateDialog.show(context),
+                  if (release != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceBg(context),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.border(context)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            hasUpdate ? 'What’s New in v${release.version}' : 'Latest Version Features (v${release.version})',
+                            style: TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary(context),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          HtmlWidget(
+                            UpdateDialog.formatReleaseNotesHtml(release.body),
+                            textStyle: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12.5,
+                              color: AppTheme.textPrimary(context),
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _checkingUpdate ? null : () => _checkUpdateInfo(forceRefresh: true),
+                          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 11)),
+                          icon: const Icon(Icons.refresh_rounded, size: 17),
+                          label: const Text('Check Again', style: TextStyle(fontSize: 13)),
+                        ),
+                      ),
+                      if (hasUpdate) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () => UpdateDialog.show(context, initialResult: _updateResult),
+                            style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 11)),
+                            icon: const Icon(Icons.download_rounded, size: 17),
+                            label: const Text('Update Now', style: TextStyle(fontSize: 13)),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ),
             ).animate().fade(duration: 320.ms, delay: 120.ms).slideY(begin: 0.04, end: 0),
           ],
@@ -422,11 +608,15 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     });
   }
 
-  Future<void> _request(Permission perm) async {
+  Future<void> _requestOrRedirect(Permission perm, String nativeType) async {
     if (kIsWeb || !Platform.isAndroid) return;
     final status = await perm.request();
-    if (status.isPermanentlyDenied) {
-      await openAppSettings();
+    if (!status.isGranted) {
+      try {
+        await _nativeSettingsChannel.invokeMethod('openPermissionSettings', {'type': nativeType});
+      } catch (_) {
+        await openAppSettings();
+      }
     }
     await _checkAll();
   }
@@ -464,7 +654,6 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                 physics: const BouncingScrollPhysics(),
                 children: [
-                  // Visual Hero Card
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
@@ -502,7 +691,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                               ),
                               const SizedBox(height: 2),
                               const Text(
-                                'Enable all permissions for reliable background scheduling & instant updates.',
+                                'Tap any permission card below to enable or manage it in phone settings.',
                                 style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: Colors.white70),
                               ),
                             ],
@@ -519,7 +708,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                     title: 'Notifications',
                     subtitle: 'Alerts when campaigns start, finish a daily batch, or complete.',
                     granted: _notifGranted,
-                    onEnable: () => _request(Permission.notification),
+                    onTap: () => _requestOrRedirect(Permission.notification, 'notifications'),
                   ),
                   _permCard(
                     context,
@@ -528,7 +717,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                     title: 'Exact Alarms',
                     subtitle: 'Triggers scheduled mail dispatches at exact wall-clock times.',
                     granted: _alarmGranted,
-                    onEnable: () => _request(Permission.scheduleExactAlarm),
+                    onTap: () => _requestOrRedirect(Permission.scheduleExactAlarm, 'alarms'),
                   ),
                   _permCard(
                     context,
@@ -537,7 +726,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                     title: 'Unrestricted Battery',
                     subtitle: 'Keeps background sync active without OS battery throttling.',
                     granted: _batteryGranted,
-                    onEnable: () => _request(Permission.ignoreBatteryOptimizations),
+                    onTap: () => _requestOrRedirect(Permission.ignoreBatteryOptimizations, 'battery'),
                   ),
                   _permCard(
                     context,
@@ -546,7 +735,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                     title: 'Install App Updates',
                     subtitle: 'Allows seamless one-tap installation of MailFlow APK updates.',
                     granted: _installGranted,
-                    onEnable: () => _request(Permission.requestInstallPackages),
+                    onTap: () => _requestOrRedirect(Permission.requestInstallPackages, 'install'),
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -567,95 +756,99 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     required String title,
     required String subtitle,
     required bool granted,
-    required VoidCallback onEnable,
+    required VoidCallback onTap,
   }) {
     final badgeColor = granted ? AppTheme.successGreen : AppTheme.errorRed;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: GlassContainer(
-        borderRadius: 18,
-        blurSigma: 10,
-        color: AppTheme.cardBg(context),
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [color, color.withValues(alpha: 0.7)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: GlassContainer(
+          borderRadius: 18,
+          blurSigma: 10,
+          color: AppTheme.cardBg(context),
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [color, color.withValues(alpha: 0.7)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                borderRadius: BorderRadius.circular(14),
+                child: Icon(icon, color: Colors.white, size: 24),
               ),
-              child: Icon(icon, color: Colors.white, size: 24),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: TextStyle(
-                            fontFamily: 'Outfit',
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary(context),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary(context),
+                            ),
                           ),
                         ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: badgeColor.withValues(alpha: 0.35)),
+                          ),
+                          child: Text(
+                            granted ? 'ON' : 'OFF',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: badgeColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        color: AppTheme.textSecondary(context),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: badgeColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: badgeColor.withValues(alpha: 0.35)),
-                        ),
-                        child: Text(
-                          granted ? 'ON' : 'OFF',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: badgeColor,
+                    ),
+                    if (!granted) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 32,
+                        child: ElevatedButton(
+                          onPressed: onTap,
+                          style: ElevatedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
+                          child: const Text('Enable Permission', style: TextStyle(fontSize: 12)),
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 12,
-                      color: AppTheme.textSecondary(context),
-                    ),
-                  ),
-                  if (!granted) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 32,
-                      child: ElevatedButton(
-                        onPressed: onEnable,
-                        style: ElevatedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: const Text('Enable Permission', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ).animate().fade(duration: 260.ms).slideY(begin: 0.04, end: 0);
