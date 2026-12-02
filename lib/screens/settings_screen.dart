@@ -70,24 +70,58 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     return [for (final u in order) (url: u, count: counts[u]!)];
   }
 
-  static ({IconData icon, String label, Color color}) _linkMeta(String url) {
+  static ({IconData icon, String label, Color color, String? faviconDomain}) _linkMeta(String url) {
     final low = url.toLowerCase();
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    final cleanHost = host.startsWith('www.') ? host.substring(4) : host;
+
     if (low.startsWith('mailto:')) {
-      return (icon: Icons.email_outlined, label: 'Email Link', color: AppTheme.accentBlue);
+      return (icon: Icons.email_outlined, label: 'Email Link', color: AppTheme.accentBlue, faviconDomain: null);
     }
-    if (low.contains('resume') || low.contains('.pdf') || low.contains('drive.google') || low.contains('dropbox')) {
-      return (icon: Icons.description_rounded, label: 'Resume / Document', color: AppTheme.successGreen);
+    if (cleanHost.contains('drive.google.com') || cleanHost.contains('docs.google.com')) {
+      return (icon: Icons.add_to_drive_rounded, label: 'Google Drive', color: AppTheme.successGreen, faviconDomain: 'drive.google.com');
     }
-    if (low.contains('linkedin.com')) {
-      return (icon: Icons.work_rounded, label: 'LinkedIn', color: AppTheme.primaryBlue);
+    if (cleanHost.contains('dropbox.com')) {
+      return (icon: Icons.cloud_outlined, label: 'Dropbox', color: AppTheme.primaryBlue, faviconDomain: 'dropbox.com');
     }
-    if (low.contains('github.com')) {
-      return (icon: Icons.code_rounded, label: 'GitHub', color: AppTheme.textMid);
+    if (cleanHost.contains('github.com')) {
+      return (icon: Icons.code_rounded, label: 'GitHub', color: AppTheme.textMid, faviconDomain: 'github.com');
     }
-    return (icon: Icons.language_rounded, label: 'Web Link', color: AppTheme.primaryBlue);
+    if (cleanHost.contains('linkedin.com')) {
+      return (icon: Icons.work_rounded, label: 'LinkedIn', color: AppTheme.primaryBlue, faviconDomain: 'linkedin.com');
+    }
+    if (low.contains('resume') || low.contains('.pdf')) {
+      return (icon: Icons.description_rounded, label: cleanHost.isNotEmpty ? cleanHost : 'Resume / PDF', color: AppTheme.successGreen, faviconDomain: cleanHost.isNotEmpty ? cleanHost : null);
+    }
+    return (icon: Icons.language_rounded, label: cleanHost.isNotEmpty ? cleanHost : 'Web Link', color: AppTheme.primaryBlue, faviconDomain: cleanHost.isNotEmpty ? cleanHost : null);
   }
 
-  void _showTemplateModal({TemplateItem? editItem, required String type}) {
+  Widget _linkLogoBadge(String url) {
+    final meta = _linkMeta(url);
+    return Container(
+      width: 34,
+      height: 34,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: meta.color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: meta.faviconDomain != null
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: Image.network(
+                'https://www.google.com/s2/favicons?domain=${Uri.encodeComponent(meta.faviconDomain!)}&sz=64',
+                width: 22,
+                height: 22,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => Icon(meta.icon, size: 18, color: meta.color),
+              ),
+            )
+          : Icon(meta.icon, size: 18, color: meta.color),
+    );
+  }
+
+  void _showTemplateModal({TemplateItem? editItem, required String type, int? initialTab}) {
     final nameController = TextEditingController(text: editItem?.name);
     final contentController = TextEditingController(text: editItem?.content);
     final editLinkController = TextEditingController();
@@ -102,7 +136,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
         String? nameError;
         String? contentError;
         // 0 = Code, 1 = Preview, 2 = Links (Template modal only)
-        int activeTab = (editItem != null && type == 'Body') ? 1 : 0;
+        int activeTab = initialTab ?? ((editItem != null && type == 'Body') ? 1 : 0);
         int lastLen = contentController.text.length;
         String? copiedUrl;
         Timer? copiedTimer;
@@ -258,35 +292,31 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                         ],
                         const SizedBox(height: 16),
                         if (type == 'Body') ...[
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Email Body (HTML)',
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textSecondary(context),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.surfaceBg(context),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: AppTheme.border(context)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    tabPill(0, Icons.code_rounded, 'Code'),
-                                    tabPill(1, Icons.visibility_rounded, 'Preview'),
-                                    tabPill(2, Icons.link_rounded, 'Links${links.isNotEmpty ? ' (${links.length})' : ''}'),
-                                  ],
-                                ),
-                              ),
-                            ],
+                          Text(
+                            'Email Body (HTML)',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textSecondary(context),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surfaceBg(context),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppTheme.border(context)),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(child: Center(child: tabPill(0, Icons.code_rounded, 'Code'))),
+                                Expanded(child: Center(child: tabPill(1, Icons.visibility_rounded, 'Preview'))),
+                                Expanded(child: Center(child: tabPill(2, Icons.link_rounded, 'Links${links.isNotEmpty ? ' (${links.length})' : ''}'))),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 10),
                         ],
@@ -303,8 +333,8 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                   ? Container(
                                       key: const ValueKey('tpl_links'),
                                       width: double.infinity,
-                                      constraints: const BoxConstraints(minHeight: 260, maxHeight: 360),
-                                      padding: const EdgeInsets.all(12),
+                                      constraints: const BoxConstraints(minHeight: 160, maxHeight: 340),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                       decoration: BoxDecoration(
                                         color: AppTheme.inputBg(context),
                                         borderRadius: BorderRadius.circular(14),
@@ -346,6 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                 )
                                               : ListView.separated(
                                                   shrinkWrap: true,
+                                                  padding: EdgeInsets.zero,
                                                   physics: const BouncingScrollPhysics(),
                                                   itemCount: links.length,
                                                   separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -356,7 +387,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                     final isCopied = copiedUrl == entry.url;
 
                                                     return Container(
-                                                      padding: const EdgeInsets.all(10),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                                                       decoration: BoxDecoration(
                                                         color: AppTheme.cardBg(context),
                                                         borderRadius: BorderRadius.circular(12),
@@ -371,15 +402,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                         children: [
                                                           Row(
                                                             children: [
-                                                              Container(
-                                                                width: 34,
-                                                                height: 34,
-                                                                decoration: BoxDecoration(
-                                                                  color: meta.color.withValues(alpha: 0.12),
-                                                                  borderRadius: BorderRadius.circular(9),
-                                                                ),
-                                                                child: Icon(meta.icon, size: 17, color: meta.color),
-                                                              ),
+                                                              _linkLogoBadge(entry.url),
                                                               const SizedBox(width: 10),
                                                               Expanded(
                                                                 child: Column(
@@ -387,13 +410,17 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                                   children: [
                                                                     Row(
                                                                       children: [
-                                                                        Text(
-                                                                          meta.label,
-                                                                          style: TextStyle(
-                                                                            fontFamily: 'Outfit',
-                                                                            fontSize: 12,
-                                                                            fontWeight: FontWeight.w700,
-                                                                            color: meta.color,
+                                                                        Flexible(
+                                                                          child: Text(
+                                                                            meta.label,
+                                                                            maxLines: 1,
+                                                                            overflow: TextOverflow.ellipsis,
+                                                                            style: TextStyle(
+                                                                              fontFamily: 'Outfit',
+                                                                              fontSize: 12,
+                                                                              fontWeight: FontWeight.w700,
+                                                                              color: meta.color,
+                                                                            ),
                                                                           ),
                                                                         ),
                                                                         if (entry.count > 1) ...[
@@ -411,7 +438,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                                       overflow: TextOverflow.ellipsis,
                                                                       style: TextStyle(
                                                                         fontFamily: 'Inter',
-                                                                        fontSize: 12,
+                                                                        fontSize: 11.5,
                                                                         color: AppTheme.textPrimary(context),
                                                                       ),
                                                                     ),
@@ -420,10 +447,11 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                               ),
                                                               IconButton(
                                                                 tooltip: isCopied ? 'Copied' : 'Copy link',
-                                                                visualDensity: VisualDensity.compact,
+                                                                padding: EdgeInsets.zero,
+                                                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                                                 icon: Icon(
                                                                   isCopied ? Icons.check_rounded : Icons.copy_rounded,
-                                                                  size: 18,
+                                                                  size: 17,
                                                                   color: isCopied ? AppTheme.successGreen : AppTheme.textSecondary(context),
                                                                 ),
                                                                 onPressed: () {
@@ -443,10 +471,11 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                               ),
                                                               IconButton(
                                                                 tooltip: 'Edit link',
-                                                                visualDensity: VisualDensity.compact,
+                                                                padding: EdgeInsets.zero,
+                                                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                                                 icon: Icon(
                                                                   isEditingThis ? Icons.close_rounded : Icons.edit_rounded,
-                                                                  size: 18,
+                                                                  size: 17,
                                                                   color: AppTheme.primaryBlue,
                                                                 ),
                                                                 onPressed: () {
@@ -657,6 +686,191 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     _loadTemplates();
   }
 
+  void _showTemplateDetailDialog(TemplateItem item, {required bool isBody}) {
+    final links = isBody ? _extractTemplateLinks(item.content) : const <({String url, int count})>[];
+    showBlurredDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppTheme.cardBg(ctx),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: AppTheme.border(ctx)),
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 640,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        isBody ? Icons.code_rounded : Icons.subject_rounded,
+                        color: AppTheme.primaryBlue,
+                        size: 18,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        item.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Outfit',
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary(ctx),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (isBody)
+                          HtmlPreviewBox(htmlContent: item.content, minHeight: 220)
+                        else
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: AppTheme.inputBg(ctx),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: AppTheme.border(ctx)),
+                            ),
+                            child: Text(
+                              item.content,
+                              style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textPrimary(ctx)),
+                            ),
+                          ),
+                        if (links.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            'Links (${links.length})',
+                            style: TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textSecondary(ctx),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          for (final entry in links)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.surfaceBg(ctx),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppTheme.border(ctx)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    _linkLogoBadge(entry.url),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _linkMeta(entry.url).label,
+                                            style: TextStyle(
+                                              fontFamily: 'Outfit',
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: _linkMeta(entry.url).color,
+                                            ),
+                                          ),
+                                          Text(
+                                            entry.url,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textPrimary(ctx)),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Copy link',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: Icon(Icons.copy_rounded, size: 17, color: AppTheme.textSecondary(ctx)),
+                                      onPressed: () {
+                                        import_services.Clipboard.setData(import_services.ClipboardData(text: entry.url));
+                                        AppTheme.showThemedSnackBar(ctx, 'Link copied to clipboard', icon: Icons.check_rounded, accentColor: AppTheme.successGreen);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    if (isBody && links.isNotEmpty) ...[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _showTemplateModal(editItem: item, type: 'Body', initialTab: 2);
+                          },
+                          icon: const Icon(Icons.link_rounded, size: 17),
+                          label: const Text('Edit Links'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primaryBlue,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _showTemplateModal(editItem: item, type: item.type);
+                        },
+                        icon: const Icon(Icons.edit_rounded, size: 17),
+                        label: const Text('Edit Template'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildList(List<TemplateItem> items, String type) {
     if (items.isEmpty) {
       return Center(
@@ -673,111 +887,125 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
+        final linkCount = isBody ? _extractTemplateLinks(item.content).length : 0;
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: GlassContainer(
-            borderRadius: 18,
-            blurSigma: 10,
-            color: AppTheme.surfaceBg(context).withValues(alpha: 0.92),
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'Outfit',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary(context),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: () => _showTemplateDetailDialog(item, isBody: isBody),
+            child: GlassContainer(
+              borderRadius: 18,
+              blurSigma: 0,
+              color: AppTheme.surfaceBg(context).withValues(alpha: 0.92),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Outfit',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary(context),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        isBody ? 'HTML' : 'Subject',
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.primaryBlue,
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          isBody ? 'HTML' : 'Subject',
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryBlue,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  item.content,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 13,
-                    height: 1.35,
-                    color: AppTheme.textSecondary(context),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 12),
-                Divider(height: 1, color: AppTheme.border(context)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    _TemplateActionPill(
-                      icon: Icons.visibility_rounded,
-                      label: 'Preview',
-                      color: AppTheme.primaryBlue,
-                      onTap: () => showHtmlPreviewDialog(
-                        context,
-                        title: item.name,
-                        htmlContent: item.content,
-                        isSubject: !isBody,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    _TemplateActionPill(
-                      icon: Icons.copy_rounded,
-                      label: 'Copy',
+                  const SizedBox(height: 6),
+                  Text(
+                    item.content,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 13,
+                      height: 1.35,
                       color: AppTheme.textSecondary(context),
-                      onTap: () {
-                        import_services.Clipboard.setData(
-                          import_services.ClipboardData(text: item.content),
-                        );
-                        AppTheme.showThemedSnackBar(
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Divider(height: 1, color: AppTheme.border(context)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _TemplateActionPill(
+                        icon: Icons.visibility_rounded,
+                        label: 'Preview',
+                        color: AppTheme.primaryBlue,
+                        onTap: () => showHtmlPreviewDialog(
                           context,
-                          'Content copied to clipboard',
-                          icon: Icons.copy_rounded,
-                        );
-                      },
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: 'Edit',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.edit_rounded, color: AppTheme.primaryBlue, size: 20),
-                      onPressed: () => _showTemplateModal(editItem: item, type: type),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed, size: 20),
-                      onPressed: () => _deleteTemplate(item.id),
-                    ),
-                  ],
-                ),
-              ],
+                          title: item.name,
+                          htmlContent: item.content,
+                          isSubject: !isBody,
+                        ),
+                      ),
+                      if (isBody) ...[
+                        const SizedBox(width: 6),
+                        _TemplateActionPill(
+                          icon: Icons.link_rounded,
+                          label: linkCount > 0 ? 'Links ($linkCount)' : 'Links',
+                          color: AppTheme.successGreen,
+                          onTap: () => _showTemplateModal(editItem: item, type: type, initialTab: 2),
+                        ),
+                      ],
+                      const SizedBox(width: 6),
+                      _TemplateActionPill(
+                        icon: Icons.copy_rounded,
+                        label: 'Copy',
+                        color: AppTheme.textSecondary(context),
+                        onTap: () {
+                          import_services.Clipboard.setData(
+                            import_services.ClipboardData(text: item.content),
+                          );
+                          AppTheme.showThemedSnackBar(
+                            context,
+                            'Content copied to clipboard',
+                            icon: Icons.copy_rounded,
+                          );
+                        },
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Edit',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.edit_rounded, color: AppTheme.primaryBlue, size: 20),
+                        onPressed: () => _showTemplateModal(editItem: item, type: type),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed, size: 20),
+                        onPressed: () => _deleteTemplate(item.id),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         );

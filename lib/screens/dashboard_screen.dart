@@ -1656,80 +1656,80 @@ class _EmailCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textMid),
                           ),
-                          if (total > 1) ...[
-                            const SizedBox(height: 3),
-                            Builder(
-                              builder: (context) {
-                                final gap = item.delayMinutes;
-                                String fmtMin(int m) => m >= 60 ? '${m ~/ 60}h ${m % 60}m' : '$m min';
-                                final totalMin = gap <= 0 ? 1 : (total - 1) * gap;
-                                final isMultiDay = item.dailyLimit > 0 && total > item.dailyLimit;
-                                final summaryText = gap <= 0
-                                    ? 'Instant burst • Total: ~1 min'
-                                    : '${gap}m gap • Total: ${fmtMin(totalMin)}';
-                                final accentColor = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
-
-                                if (!isMultiDay) {
-                                  return Text(
-                                    summaryText,
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: accentColor,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  );
-                                }
-
-                                final days = BackendService.buildMultiDayPlan(item);
-                                final isTerminal = item.status == 'Success' || item.status.startsWith('Failed');
-                                int? ongoingDayNum;
-                                if (!isTerminal) {
-                                  for (final d in days) {
-                                    final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
-                                    if (doneInDay < d.items.length) {
-                                      ongoingDayNum = d.dayNumber;
-                                      break;
-                                    }
-                                  }
-                                }
-
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      summaryText,
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: accentColor,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    if (days.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      _MultiDayChipsStrip(
-                                        days: days,
-                                        gap: gap,
-                                        ongoingDayNum: ongoingDayNum,
-                                        accentColor: accentColor,
-                                        fmtMin: fmtMin,
-                                      ),
-                                    ],
-                                  ],
-                                );
-                              },
-                            ),
-                          ],
                         ],
                       ),
                     ),
                   ],
                 ),
+                if (total > 1) ...[
+                  const SizedBox(height: 8),
+                  Builder(
+                    builder: (context) {
+                      final gap = item.delayMinutes;
+                      String fmtMin(int m) => m >= 60 ? '${m ~/ 60}h ${m % 60}m' : '$m min';
+                      final totalMin = gap <= 0 ? 1 : (total - 1) * gap;
+                      final isMultiDay = item.dailyLimit > 0 && total > item.dailyLimit;
+                      final summaryText = gap <= 0
+                          ? 'Instant burst • Total: ~1 min'
+                          : '${gap}m gap • Total: ${fmtMin(totalMin)}';
+                      final accentColor = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+
+                      if (!isMultiDay) {
+                        return Text(
+                          summaryText,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: accentColor,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        );
+                      }
+
+                      final days = BackendService.buildMultiDayPlan(item);
+                      final isTerminal = item.status == 'Success' || item.status.startsWith('Failed');
+                      int? ongoingDayNum;
+                      if (!isTerminal) {
+                        for (final d in days) {
+                          final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
+                          if (doneInDay < d.items.length) {
+                            ongoingDayNum = d.dayNumber;
+                            break;
+                          }
+                        }
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            summaryText,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: accentColor,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (days.isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            _MultiDayChipsStrip(
+                              days: days,
+                              gap: gap,
+                              ongoingDayNum: ongoingDayNum,
+                              accentColor: accentColor,
+                              fmtMin: fmtMin,
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ],
                 // Live 60s pre-start countdown, sending delay ticker, or Done badge
                 if (nowNotifier != null)
                   _CountdownBanner(item: item, nowNotifier: nowNotifier!),
@@ -2462,6 +2462,8 @@ class _MultiDayChipsStrip extends StatefulWidget {
 class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
   late final ScrollController _ctrl;
   static const double _approxChipExtent = 136.0;
+  bool _canScrollLeft = false;
+  bool _canScrollRight = false;
 
   double _targetOffset() {
     if (widget.ongoingDayNum == null) return 0;
@@ -2470,10 +2472,31 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     return leadIdx * _approxChipExtent;
   }
 
+  void _updateScrollIndicators() {
+    if (!_ctrl.hasClients || !mounted) return;
+    final pos = _ctrl.position;
+    final left = pos.pixels > 4;
+    final right = pos.pixels < (pos.maxScrollExtent - 4);
+    if (left != _canScrollLeft || right != _canScrollRight) {
+      setState(() {
+        _canScrollLeft = left;
+        _canScrollRight = right;
+      });
+    }
+  }
+
+  void _nudgeScroll(double delta) {
+    if (!_ctrl.hasClients) return;
+    final target = (_ctrl.offset + delta).clamp(0.0, _ctrl.position.maxScrollExtent);
+    _ctrl.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+  }
+
   @override
   void initState() {
     super.initState();
     _ctrl = ScrollController(initialScrollOffset: _targetOffset());
+    _ctrl.addListener(_updateScrollIndicators);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
   }
 
   @override
@@ -2487,10 +2510,12 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
         curve: Curves.easeOutCubic,
       );
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
   }
 
   @override
   void dispose() {
+    _ctrl.removeListener(_updateScrollIndicators);
     _ctrl.dispose();
     super.dispose();
   }
@@ -2498,52 +2523,84 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 20,
-      child: ListView.separated(
-        controller: _ctrl,
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-        itemCount: widget.days.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
-        itemBuilder: (_, idx) {
-          final d = widget.days[idx];
-          final dayCount = d.items.length;
-          final dayMin = widget.gap <= 0 ? 1 : (dayCount - 1).clamp(0, dayCount) * widget.gap;
-          final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
-          final isDayDone = dayCount > 0 && doneInDay >= dayCount;
-          final isDayOngoing = !isDayDone && d.dayNumber == widget.ongoingDayNum;
-
-          final Color chipColor = isDayDone
-              ? AppTheme.successGreen
-              : (isDayOngoing ? widget.accentColor : AppTheme.textLight);
-          final String chipText = isDayDone
-              ? '✓ Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Done'
-              : (isDayOngoing
-                  ? '● Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Ongoing'
-                  : 'Day ${d.dayNumber}: ${widget.fmtMin(dayMin)}');
-
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(
-              color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(
-                color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
-                width: 0.7,
+      height: 22,
+      child: Row(
+        children: [
+          if (_canScrollLeft)
+            GestureDetector(
+              onTap: () => _nudgeScroll(-140),
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Icon(Icons.chevron_left_rounded, size: 17, color: widget.accentColor),
               ),
             ),
-            alignment: Alignment.center,
-            child: Text(
-              chipText,
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 10,
-                fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
-                color: chipColor,
+          Expanded(
+            child: ListView.separated(
+              controller: _ctrl,
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+              itemCount: widget.days.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (_, idx) {
+                final d = widget.days[idx];
+                final dayCount = d.items.length;
+                final dayMin = widget.gap <= 0 ? 1 : (dayCount - 1).clamp(0, dayCount) * widget.gap;
+                final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
+                final isDayDone = dayCount > 0 && doneInDay >= dayCount;
+                final isDayOngoing = !isDayDone && d.dayNumber == widget.ongoingDayNum;
+
+                final Color chipColor = isDayDone
+                    ? AppTheme.successGreen
+                    : (isDayOngoing ? widget.accentColor : AppTheme.textLight);
+                final String chipText = isDayDone
+                    ? '✓ Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Done'
+                    : (isDayOngoing
+                        ? '● Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Ongoing'
+                        : 'Day ${d.dayNumber}: ${widget.fmtMin(dayMin)}');
+
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
+                      width: 0.7,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    chipText,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 10,
+                      fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
+                      color: chipColor,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          if (_canScrollRight)
+            GestureDetector(
+              onTap: () => _nudgeScroll(140),
+              child: Container(
+                margin: const EdgeInsets.only(left: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: widget.accentColor.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.chevron_right_rounded, size: 15, color: widget.accentColor),
+                  ],
+                ),
               ),
             ),
-          );
-        },
+        ],
       ),
     );
   }
