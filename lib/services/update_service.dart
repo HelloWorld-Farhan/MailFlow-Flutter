@@ -129,12 +129,14 @@ class UpdateCheckResult {
   final bool hasUpdate;
   final String currentVersion;
   final ReleaseInfo? latestRelease;
+  final List<ReleaseInfo> allReleases;
   final String? errorMessage;
 
   UpdateCheckResult({
     required this.hasUpdate,
     required this.currentVersion,
     this.latestRelease,
+    this.allReleases = const [],
     this.errorMessage,
   });
 }
@@ -180,6 +182,7 @@ class UpdateService {
       ).wait;
 
       ReleaseInfo? best;
+      final releases = <ReleaseInfo>[];
       if (latestRes.statusCode == 200) {
         final latest = ReleaseInfo.fromJson(jsonDecode(latestRes.body));
         if (latest.platformDownloadUrl != null) best = latest;
@@ -191,16 +194,23 @@ class UpdateService {
           if (map['draft'] == true || map['prerelease'] == true) continue;
           final candidate = ReleaseInfo.fromJson(map);
           if (candidate.platformDownloadUrl == null) continue;
+          releases.add(candidate);
           if (best == null || isNewerVersion(candidate.version, best.version)) {
             best = candidate;
           }
         }
       }
+      releases.sort((a, b) {
+        if (a.version == b.version) return 0;
+        return isNewerVersion(a.version, b.version) ? -1 : 1;
+      });
       if (best != null) {
+        if (releases.isEmpty) releases.add(best);
         final out = UpdateCheckResult(
           hasUpdate: isNewerVersion(best.version, currentVersion),
           currentVersion: currentVersion,
           latestRelease: best,
+          allReleases: releases,
         );
         _cachedResult = out;
         _cachedAt = DateTime.now();
@@ -435,6 +445,8 @@ class UpdateService {
       int receivedBytes = existingBytes;
       int windowBytes = 0;
       DateTime windowStart = DateTime.now();
+      final downloadStart = DateTime.now();
+      double? smoothedEta;
 
       await for (final chunk in response) {
         writeBuffer.add(chunk);
@@ -445,18 +457,29 @@ class UpdateService {
         windowBytes += chunk.length;
         final now = DateTime.now();
         final elapsedMs = now.difference(windowStart).inMilliseconds;
-        if (elapsedMs >= 350) {
-          final instantBps = windowBytes / (elapsedMs / 1000.0);
-          smoothedSpeed = smoothedSpeed == 0.0 ? instantBps : (smoothedSpeed * 0.65 + instantBps * 0.35);
+        if (elapsedMs >= 800) {
+          final windowBps = windowBytes / (elapsedMs / 1000.0);
+          final totalSec = now.difference(downloadStart).inMilliseconds / 1000.0;
+          final avgBps = totalSec > 0.5 ? (receivedBytes - existingBytes) / totalSec : windowBps;
+          final blendedBps = totalSec >= 1.5 ? (avgBps * 0.60 + windowBps * 0.40) : windowBps;
+          smoothedSpeed = smoothedSpeed == 0.0 ? blendedBps : (smoothedSpeed * 0.80 + blendedBps * 0.20);
           windowBytes = 0;
           windowStart = now;
+
+          if (smoothedSpeed > 1024 && totalBytes > receivedBytes) {
+            final rawEta = (totalBytes - receivedBytes) / smoothedSpeed;
+            smoothedEta = smoothedEta == null ? rawEta : (smoothedEta * 0.72 + rawEta * 0.28);
+          } else {
+            smoothedEta = null;
+          }
+        } else if (smoothedEta != null && smoothedSpeed > 1024 && totalBytes > receivedBytes) {
+          final rawEta = (totalBytes - receivedBytes) / smoothedSpeed;
+          smoothedEta = smoothedEta * 0.90 + rawEta * 0.10;
         }
 
         final progress = totalBytes > 0 ? (receivedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
         final pct = (progress * 100).round();
-        final etaSec = (smoothedSpeed > 1024 && totalBytes > receivedBytes)
-            ? ((totalBytes - receivedBytes) / smoothedSpeed).ceil()
-            : null;
+        final etaSec = smoothedEta != null ? smoothedEta.ceil().clamp(1, 86400) : null;
 
         if (now.difference(lastUiAt).inMilliseconds >= 120 || receivedBytes == totalBytes) {
           lastUiAt = now;

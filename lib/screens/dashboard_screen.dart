@@ -1554,6 +1554,8 @@ class _EmailCard extends StatelessWidget {
     final canResume = _isPausable && _isPaused;
 
     final actionButtons = <Widget>[
+      if (item.status != 'Draft')
+        _ActionBtn(icon: Icons.info_outline_rounded, label: 'Info', color: AppTheme.textSecondary(context), onTap: onTap),
       if (canResend)
         _ActionBtn(icon: Icons.replay_circle_filled_rounded, label: 'Resend', color: AppTheme.primaryBlue, onTap: onResend),
       if (canEdit)
@@ -1723,6 +1725,11 @@ class _EmailCard extends StatelessWidget {
                               ongoingDayNum: ongoingDayNum,
                               accentColor: accentColor,
                               fmtMin: fmtMin,
+                              onTapDay: (dayNum) => showMultiDayPlanDialog(
+                                context,
+                                email: item,
+                                initialExpandedDay: dayNum,
+                              ),
                             ),
                           ],
                         ],
@@ -2446,6 +2453,7 @@ class _MultiDayChipsStrip extends StatefulWidget {
   final int? ongoingDayNum;
   final Color accentColor;
   final String Function(int) fmtMin;
+  final ValueChanged<int>? onTapDay;
 
   const _MultiDayChipsStrip({
     required this.days,
@@ -2453,6 +2461,7 @@ class _MultiDayChipsStrip extends StatefulWidget {
     required this.ongoingDayNum,
     required this.accentColor,
     required this.fmtMin,
+    this.onTapDay,
   });
 
   @override
@@ -2558,24 +2567,27 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
                         ? '● Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Ongoing'
                         : 'Day ${d.dayNumber}: ${widget.fmtMin(dayMin)}');
 
-                return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
-                      width: 0.7,
+                return GestureDetector(
+                  onTap: widget.onTapDay != null ? () => widget.onTapDay!(d.dayNumber) : null,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
+                        width: 0.7,
+                      ),
                     ),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    chipText,
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 10,
-                      fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
-                      color: chipColor,
+                    alignment: Alignment.center,
+                    child: Text(
+                      chipText,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 10,
+                        fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
+                        color: chipColor,
+                      ),
                     ),
                   ),
                 );

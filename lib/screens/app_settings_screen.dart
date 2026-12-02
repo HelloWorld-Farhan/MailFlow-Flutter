@@ -33,6 +33,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   bool _notifPermGranted = true;
   bool _checkingUpdate = false;
   UpdateCheckResult? _updateResult;
+  final Set<String> _expandedVersions = {};
 
   @override
   void initState() {
@@ -464,74 +465,232 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                         const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                     ],
                   ),
-                  if (release != null) ...[
+                  if (_updateResult != null) ...[
                     const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surfaceBg(context),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.border(context)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            hasUpdate ? 'What’s New in v${release.version}' : 'Latest Version Features (v${release.version})',
-                            style: TextStyle(
-                              fontFamily: 'Outfit',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary(context),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          RepaintBoundary(
-                            child: HtmlWidget(
-                              UpdateDialog.formatReleaseNotesHtml(release.body),
-                              textStyle: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 12.5,
-                                color: AppTheme.textPrimary(context),
-                                height: 1.4,
+                    Builder(
+                      builder: (context) {
+                        final releases = _updateResult!.allReleases.isNotEmpty
+                            ? _updateResult!.allReleases
+                            : (release != null ? [release] : const <ReleaseInfo>[]);
+                        if (releases.isEmpty) return const SizedBox.shrink();
+                        return Column(
+                          children: [
+                            for (int idx = 0; idx < releases.length; idx++) ...[
+                              if (idx > 0) const SizedBox(height: 8),
+                              Builder(
+                                builder: (context) {
+                                  final r = releases[idx];
+                                  final isLatest = idx == 0;
+                                  final isExpanded = _expandedVersions.contains(r.version);
+                                  return Container(
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.surfaceBg(context),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: isExpanded ? accent.withValues(alpha: 0.45) : AppTheme.border(context),
+                                      ),
+                                    ),
+                                    child: Column(
+                                      children: [
+                                        InkWell(
+                                          borderRadius: BorderRadius.circular(12),
+                                          onTap: () {
+                                            setState(() {
+                                              if (isExpanded) {
+                                                _expandedVersions.remove(r.version);
+                                              } else {
+                                                _expandedVersions.add(r.version);
+                                              }
+                                            });
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  isLatest ? Icons.new_releases_rounded : Icons.history_rounded,
+                                                  size: 16,
+                                                  color: isLatest ? accent : AppTheme.textSecondary(context),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  'v${r.version}',
+                                                  style: TextStyle(
+                                                    fontFamily: 'Outfit',
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: AppTheme.textPrimary(context),
+                                                  ),
+                                                ),
+                                                if (isLatest) ...[
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: accent.withValues(alpha: 0.14),
+                                                      borderRadius: BorderRadius.circular(6),
+                                                    ),
+                                                    child: Text(
+                                                      'LATEST',
+                                                      style: TextStyle(
+                                                        fontFamily: 'Inter',
+                                                        fontSize: 9.5,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: accent,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                                const Spacer(),
+                                                AnimatedRotation(
+                                                  turns: isExpanded ? 0.5 : 0.0,
+                                                  duration: const Duration(milliseconds: 180),
+                                                  child: Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: AppTheme.textSecondary(context)),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        AnimatedSize(
+                                          duration: const Duration(milliseconds: 200),
+                                          curve: Curves.easeOutCubic,
+                                          child: isExpanded
+                                              ? Padding(
+                                                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Divider(height: 1, color: AppTheme.border(context)),
+                                                      const SizedBox(height: 8),
+                                                      _buildCategorizedReleaseBody(context, r, accent),
+                                                    ],
+                                                  ),
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
                               ),
-                            ),
-                          ),
-                        ],
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                  if (hasUpdate) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () => UpdateDialog.show(context, initialResult: _updateResult),
+                        style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 11)),
+                        icon: const Icon(Icons.download_rounded, size: 17),
+                        label: const Text('Update Now', style: TextStyle(fontSize: 13)),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _checkingUpdate ? null : () => _checkUpdateInfo(forceRefresh: true),
-                          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 11)),
-                          icon: const Icon(Icons.refresh_rounded, size: 17),
-                          label: const Text('Check Again', style: TextStyle(fontSize: 13)),
-                        ),
-                      ),
-                      if (hasUpdate) ...[
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: () => UpdateDialog.show(context, initialResult: _updateResult),
-                            style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 11)),
-                            icon: const Icon(Icons.download_rounded, size: 17),
-                            label: const Text('Update Now', style: TextStyle(fontSize: 13)),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
                 ],
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildCategorizedReleaseBody(BuildContext context, ReleaseInfo r, Color accent) {
+    final lines = r.body
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty && !l.startsWith('#'))
+        .toList();
+    final features = <String>[];
+    final improvements = <String>[];
+    for (final raw in lines) {
+      final clean = raw.replaceFirst(RegExp(r'^[-*•]\s*'), '').trim();
+      if (clean.isEmpty) continue;
+      final low = clean.toLowerCase();
+      if (low.contains('fix') ||
+          low.contains('improv') ||
+          low.contains('optim') ||
+          low.contains('smooth') ||
+          low.contains('polish') ||
+          low.contains('clean') ||
+          low.contains('ci:') ||
+          low.contains('stabil')) {
+        improvements.add(clean);
+      } else {
+        features.add(clean);
+      }
+    }
+    if (features.isEmpty && improvements.isEmpty) {
+      return RepaintBoundary(
+        child: HtmlWidget(
+          UpdateDialog.formatReleaseNotesHtml(r.body),
+          textStyle: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 12.5,
+            color: AppTheme.textPrimary(context),
+            height: 1.4,
+          ),
+        ),
+      );
+    }
+
+    Widget group(String title, IconData icon, Color color, List<String> items) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 6),
+              Text(
+                title,
+                style: TextStyle(
+                  fontFamily: 'Outfit',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('• ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+                  Expanded(
+                    child: Text(
+                      item,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        height: 1.35,
+                        color: AppTheme.textPrimary(context),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (features.isNotEmpty) group('New Features', Icons.auto_awesome_rounded, accent, features),
+        if (features.isNotEmpty && improvements.isNotEmpty) const SizedBox(height: 8),
+        if (improvements.isNotEmpty) group('Improvements', Icons.build_circle_outlined, AppTheme.successGreen, improvements),
+      ],
     );
   }
 

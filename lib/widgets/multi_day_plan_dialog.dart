@@ -14,6 +14,7 @@ Future<bool?> showMultiDayPlanDialog(
   required ScheduledEmail email,
   Map<String, int> reservedByDate = const {},
   bool isConfirmation = false,
+  int? initialExpandedDay,
 }) {
   final days = BackendService.buildMultiDayPlan(
     email,
@@ -27,7 +28,7 @@ Future<bool?> showMultiDayPlanDialog(
   return showBlurredDialog<bool>(
     context: context,
     builder: (ctx) {
-      final expandedDays = <int>{};
+      final expandedDays = <int>{if (initialExpandedDay != null) initialExpandedDay};
       final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
       final maxW = min(MediaQuery.of(ctx).size.width * 0.92, 470.0);
       final maxH = MediaQuery.of(ctx).size.height * 0.80;

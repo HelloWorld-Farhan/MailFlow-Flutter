@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' as import_services;
+import 'package:url_launcher/url_launcher.dart';
 import '../models/template_item.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
@@ -81,19 +82,76 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     if (cleanHost.contains('drive.google.com') || cleanHost.contains('docs.google.com')) {
       return (icon: Icons.add_to_drive_rounded, label: 'Google Drive', color: AppTheme.successGreen, faviconDomain: 'drive.google.com');
     }
-    if (cleanHost.contains('dropbox.com')) {
-      return (icon: Icons.cloud_outlined, label: 'Dropbox', color: AppTheme.primaryBlue, faviconDomain: 'dropbox.com');
+    if (cleanHost.contains('naukri.com')) {
+      return (icon: Icons.work_outline_rounded, label: 'Naukri', color: AppTheme.primaryBlue, faviconDomain: 'naukri.com');
     }
-    if (cleanHost.contains('github.com')) {
-      return (icon: Icons.code_rounded, label: 'GitHub', color: AppTheme.textMid, faviconDomain: 'github.com');
+    if (cleanHost.contains('indeed.com')) {
+      return (icon: Icons.work_outline_rounded, label: 'Indeed', color: AppTheme.primaryBlue, faviconDomain: 'indeed.com');
+    }
+    if (cleanHost.contains('internshala.com')) {
+      return (icon: Icons.school_outlined, label: 'Internshala', color: AppTheme.primaryBlue, faviconDomain: 'internshala.com');
+    }
+    if (cleanHost.contains('glassdoor.')) {
+      return (icon: Icons.business_center_outlined, label: 'Glassdoor', color: AppTheme.successGreen, faviconDomain: 'glassdoor.com');
     }
     if (cleanHost.contains('linkedin.com')) {
       return (icon: Icons.work_rounded, label: 'LinkedIn', color: AppTheme.primaryBlue, faviconDomain: 'linkedin.com');
     }
+    if (cleanHost.contains('github.com')) {
+      return (icon: Icons.code_rounded, label: 'GitHub', color: AppTheme.textMid, faviconDomain: 'github.com');
+    }
+    if (cleanHost.contains('leetcode.com')) {
+      return (icon: Icons.terminal_rounded, label: 'LeetCode', color: AppTheme.warningAmber, faviconDomain: 'leetcode.com');
+    }
+    if (cleanHost.contains('hackerrank.com')) {
+      return (icon: Icons.terminal_rounded, label: 'HackerRank', color: AppTheme.successGreen, faviconDomain: 'hackerrank.com');
+    }
+    if (cleanHost.contains('dropbox.com')) {
+      return (icon: Icons.cloud_outlined, label: 'Dropbox', color: AppTheme.primaryBlue, faviconDomain: 'dropbox.com');
+    }
+    if (cleanHost.contains('medium.com')) {
+      return (icon: Icons.article_outlined, label: 'Medium', color: AppTheme.textMid, faviconDomain: 'medium.com');
+    }
+    if (cleanHost.contains('youtube.com') || cleanHost.contains('youtu.be')) {
+      return (icon: Icons.play_circle_outline_rounded, label: 'YouTube', color: AppTheme.errorRed, faviconDomain: 'youtube.com');
+    }
+    if (cleanHost.contains('instagram.com')) {
+      return (icon: Icons.camera_alt_outlined, label: 'Instagram', color: AppTheme.primaryBlue, faviconDomain: 'instagram.com');
+    }
+    if (cleanHost == 'x.com' || cleanHost.contains('twitter.com')) {
+      return (icon: Icons.alternate_email_rounded, label: 'X (Twitter)', color: AppTheme.textMid, faviconDomain: 'x.com');
+    }
+    if (cleanHost.contains('behance.net')) {
+      return (icon: Icons.palette_outlined, label: 'Behance', color: AppTheme.primaryBlue, faviconDomain: 'behance.net');
+    }
+    if (cleanHost.contains('dribbble.com')) {
+      return (icon: Icons.sports_basketball_outlined, label: 'Dribbble', color: AppTheme.primaryBlue, faviconDomain: 'dribbble.com');
+    }
+    if (cleanHost.contains('notion.so') || cleanHost.contains('notion.site')) {
+      return (icon: Icons.note_alt_outlined, label: 'Notion', color: AppTheme.textMid, faviconDomain: 'notion.so');
+    }
+    if (cleanHost.contains('canva.com')) {
+      return (icon: Icons.brush_outlined, label: 'Canva', color: AppTheme.accentBlue, faviconDomain: 'canva.com');
+    }
+    if (cleanHost.contains('figma.com')) {
+      return (icon: Icons.design_services_outlined, label: 'Figma', color: AppTheme.primaryBlue, faviconDomain: 'figma.com');
+    }
     if (low.contains('resume') || low.contains('.pdf')) {
       return (icon: Icons.description_rounded, label: cleanHost.isNotEmpty ? cleanHost : 'Resume / PDF', color: AppTheme.successGreen, faviconDomain: cleanHost.isNotEmpty ? cleanHost : null);
     }
-    return (icon: Icons.language_rounded, label: cleanHost.isNotEmpty ? cleanHost : 'Web Link', color: AppTheme.primaryBlue, faviconDomain: cleanHost.isNotEmpty ? cleanHost : null);
+    return (icon: Icons.public_rounded, label: cleanHost.isNotEmpty ? cleanHost : 'Browser Link', color: AppTheme.primaryBlue, faviconDomain: cleanHost.isNotEmpty ? cleanHost : null);
+  }
+
+  Future<void> _openTemplateUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        AppTheme.showThemedSnackBar(context, 'Unable to open link', accentColor: AppTheme.errorRed);
+      }
+    }
   }
 
   Widget _linkLogoBadge(String url) {
@@ -114,14 +172,18 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                 width: 22,
                 height: 22,
                 fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => Icon(meta.icon, size: 18, color: meta.color),
+                errorBuilder: (_, __, ___) => Icon(
+                  meta.icon == Icons.public_rounded ? Icons.public_rounded : meta.icon,
+                  size: 18,
+                  color: meta.color,
+                ),
               ),
             )
           : Icon(meta.icon, size: 18, color: meta.color),
     );
   }
 
-  void _showTemplateModal({TemplateItem? editItem, required String type, int? initialTab}) {
+  Future<TemplateItem?> _showTemplateModal({TemplateItem? editItem, required String type, int? initialTab}) {
     final nameController = TextEditingController(text: editItem?.name);
     final contentController = TextEditingController(text: editItem?.content);
     final editLinkController = TextEditingController();
@@ -130,28 +192,41 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       return RegExp(r'<[a-zA-Z][^>]*>').hasMatch(text);
     }
 
-    showBlurredDialog(
+    return showBlurredDialog<TemplateItem?>(
       context: context,
       builder: (dialogContext) {
         String? nameError;
         String? contentError;
         // 0 = Code, 1 = Preview, 2 = Links (Template modal only)
         int activeTab = initialTab ?? ((editItem != null && type == 'Body') ? 1 : 0);
+        int tabSlideDir = 1;
         int lastLen = contentController.text.length;
         String? copiedUrl;
         Timer? copiedTimer;
         String? editingUrl;
         bool isUpdatingLink = false;
+        String cachedLinksSource = '';
+        List<({String url, int count})> cachedLinks = const [];
 
         return StatefulBuilder(
           builder: (context, setModalState) {
-            final links = type == 'Body' ? _extractTemplateLinks(contentController.text) : const <({String url, int count})>[];
+            if (type == 'Body' && contentController.text != cachedLinksSource) {
+              cachedLinksSource = contentController.text;
+              cachedLinks = _extractTemplateLinks(cachedLinksSource);
+            }
+            final links = type == 'Body' ? cachedLinks : const <({String url, int count})>[];
             final maxH = MediaQuery.of(context).size.height * 0.88;
 
             Widget tabPill(int idx, IconData icon, String label) {
               final selected = activeTab == idx;
               return GestureDetector(
-                onTap: () => setModalState(() => activeTab = idx),
+                onTap: () {
+                  if (idx == activeTab) return;
+                  setModalState(() {
+                    tabSlideDir = idx > activeTab ? 1 : -1;
+                    activeTab = idx;
+                  });
+                },
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -321,13 +396,26 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                           const SizedBox(height: 10),
                         ],
                         AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 200),
+                          duration: const Duration(milliseconds: 220),
                           switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, anim) {
+                            final beginOffset = Offset(tabSlideDir * 0.08, 0);
+                            return FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
+                                child: child,
+                              ),
+                            );
+                          },
                           child: (type == 'Body' && activeTab == 1)
-                              ? HtmlPreviewBox(
+                              ? RepaintBoundary(
                                   key: ValueKey('tpl_preview_${contentController.text.hashCode}'),
-                                  htmlContent: contentController.text,
-                                  minHeight: 280,
+                                  child: HtmlPreviewBox(
+                                    htmlContent: contentController.text,
+                                    minHeight: 280,
+                                  ),
                                 )
                               : (type == 'Body' && activeTab == 2)
                                   ? Container(
@@ -405,9 +493,12 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                               _linkLogoBadge(entry.url),
                                                               const SizedBox(width: 10),
                                                               Expanded(
-                                                                child: Column(
-                                                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                                                  children: [
+                                                                child: GestureDetector(
+                                                                  behavior: HitTestBehavior.opaque,
+                                                                  onTap: () => _openTemplateUrl(entry.url),
+                                                                  child: Column(
+                                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                                    children: [
                                                                     Row(
                                                                       children: [
                                                                         Flexible(
@@ -432,26 +523,38 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                                         ],
                                                                       ],
                                                                     ),
-                                                                    Text(
-                                                                      entry.url,
-                                                                      maxLines: 2,
-                                                                      overflow: TextOverflow.ellipsis,
-                                                                      style: TextStyle(
-                                                                        fontFamily: 'Inter',
-                                                                        fontSize: 11.5,
-                                                                        color: AppTheme.textPrimary(context),
+                                                                      Text(
+                                                                        entry.url,
+                                                                        maxLines: 2,
+                                                                        overflow: TextOverflow.ellipsis,
+                                                                        style: TextStyle(
+                                                                          fontFamily: 'Inter',
+                                                                          fontSize: 11.5,
+                                                                          color: AppTheme.textPrimary(context),
+                                                                        ),
                                                                       ),
-                                                                    ),
-                                                                  ],
+                                                                    ],
+                                                                  ),
                                                                 ),
+                                                              ),
+                                                              IconButton(
+                                                                tooltip: 'Open link',
+                                                                padding: EdgeInsets.zero,
+                                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                                                icon: Icon(
+                                                                  Icons.open_in_new_rounded,
+                                                                  size: 16,
+                                                                  color: AppTheme.primaryBlue,
+                                                                ),
+                                                                onPressed: () => _openTemplateUrl(entry.url),
                                                               ),
                                                               IconButton(
                                                                 tooltip: isCopied ? 'Copied' : 'Copy link',
                                                                 padding: EdgeInsets.zero,
-                                                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                                                 icon: Icon(
                                                                   isCopied ? Icons.check_rounded : Icons.copy_rounded,
-                                                                  size: 17,
+                                                                  size: 16,
                                                                   color: isCopied ? AppTheme.successGreen : AppTheme.textSecondary(context),
                                                                 ),
                                                                 onPressed: () {
@@ -472,10 +575,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                               IconButton(
                                                                 tooltip: 'Edit link',
                                                                 padding: EdgeInsets.zero,
-                                                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                                                                 icon: Icon(
                                                                   isEditingThis ? Icons.close_rounded : Icons.edit_rounded,
-                                                                  size: 17,
+                                                                  size: 16,
                                                                   color: AppTheme.primaryBlue,
                                                                 ),
                                                                 onPressed: () {
@@ -634,7 +737,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
 
                               copiedTimer?.cancel();
                               if (!dialogContext.mounted) return;
-                              Navigator.pop(dialogContext);
+                              Navigator.pop(dialogContext, template);
                               _loadTemplates();
                               if (mounted) {
                                 AppTheme.showThemedSnackBar(
@@ -687,186 +790,219 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   }
 
   void _showTemplateDetailDialog(TemplateItem item, {required bool isBody}) {
-    final links = isBody ? _extractTemplateLinks(item.content) : const <({String url, int count})>[];
+    var currentItem = item;
     showBlurredDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: AppTheme.cardBg(ctx),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: AppTheme.border(ctx)),
-        ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 640,
-            maxHeight: MediaQuery.of(ctx).size.height * 0.86,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDetailState) {
+          final links = isBody ? _extractTemplateLinks(currentItem.content) : const <({String url, int count})>[];
+          return Dialog(
+            backgroundColor: AppTheme.cardBg(ctx),
+            insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(color: AppTheme.border(ctx)),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 640,
+                maxHeight: MediaQuery.of(ctx).size.height * 0.86,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        isBody ? Icons.code_rounded : Icons.subject_rounded,
-                        color: AppTheme.primaryBlue,
-                        size: 18,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        item.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'Outfit',
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary(ctx),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Flexible(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    Row(
                       children: [
-                        if (isBody)
-                          HtmlPreviewBox(htmlContent: item.content, minHeight: 220)
-                        else
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: AppTheme.inputBg(ctx),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppTheme.border(ctx)),
-                            ),
-                            child: Text(
-                              item.content,
-                              style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textPrimary(ctx)),
-                            ),
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                        if (links.isNotEmpty) ...[
-                          const SizedBox(height: 14),
-                          Text(
-                            'Links (${links.length})',
+                          child: Icon(
+                            isBody ? Icons.code_rounded : Icons.subject_rounded,
+                            color: AppTheme.primaryBlue,
+                            size: 18,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            currentItem.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontFamily: 'Outfit',
-                              fontSize: 13,
+                              fontSize: 18,
                               fontWeight: FontWeight.w700,
-                              color: AppTheme.textSecondary(ctx),
+                              color: AppTheme.textPrimary(ctx),
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          for (final entry in links)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (isBody)
+                              RepaintBoundary(
+                                child: HtmlPreviewBox(htmlContent: currentItem.content, minHeight: 220),
+                              )
+                            else
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.surfaceBg(ctx),
+                                  color: AppTheme.inputBg(ctx),
                                   borderRadius: BorderRadius.circular(12),
                                   border: Border.all(color: AppTheme.border(ctx)),
                                 ),
-                                child: Row(
-                                  children: [
-                                    _linkLogoBadge(entry.url),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                child: Text(
+                                  currentItem.content,
+                                  style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textPrimary(ctx)),
+                                ),
+                              ),
+                            if (links.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              Text(
+                                'Links (${links.length})',
+                                style: TextStyle(
+                                  fontFamily: 'Outfit',
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textSecondary(ctx),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              for (final entry in links)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () => _openTemplateUrl(entry.url),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.surfaceBg(ctx),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: AppTheme.border(ctx)),
+                                      ),
+                                      child: Row(
                                         children: [
-                                          Text(
-                                            _linkMeta(entry.url).label,
-                                            style: TextStyle(
-                                              fontFamily: 'Outfit',
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                              color: _linkMeta(entry.url).color,
+                                          _linkLogoBadge(entry.url),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  _linkMeta(entry.url).label,
+                                                  style: TextStyle(
+                                                    fontFamily: 'Outfit',
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: _linkMeta(entry.url).color,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  entry.url,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textPrimary(ctx)),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          Text(
-                                            entry.url,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textPrimary(ctx)),
+                                          IconButton(
+                                            tooltip: 'Open link',
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                            icon: Icon(Icons.open_in_new_rounded, size: 16, color: AppTheme.primaryBlue),
+                                            onPressed: () => _openTemplateUrl(entry.url),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Copy link',
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                            icon: Icon(Icons.copy_rounded, size: 16, color: AppTheme.textSecondary(ctx)),
+                                            onPressed: () {
+                                              import_services.Clipboard.setData(import_services.ClipboardData(text: entry.url));
+                                              AppTheme.showThemedSnackBar(ctx, 'Link copied to clipboard', icon: Icons.check_rounded, accentColor: AppTheme.successGreen);
+                                            },
                                           ),
                                         ],
                                       ),
                                     ),
-                                    IconButton(
-                                      tooltip: 'Copy link',
-                                      visualDensity: VisualDensity.compact,
-                                      icon: Icon(Icons.copy_rounded, size: 17, color: AppTheme.textSecondary(ctx)),
-                                      onPressed: () {
-                                        import_services.Clipboard.setData(import_services.ClipboardData(text: entry.url));
-                                        AppTheme.showThemedSnackBar(ctx, 'Link copied to clipboard', icon: Icons.check_rounded, accentColor: AppTheme.successGreen);
-                                      },
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ),
-                        ],
-                      ],
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    if (isBody && links.isNotEmpty) ...[
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _showTemplateModal(editItem: item, type: 'Body', initialTab: 2);
-                          },
-                          icon: const Icon(Icons.link_rounded, size: 17),
-                          label: const Text('Edit Links'),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        if (isBody && links.isNotEmpty) ...[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                minimumSize: const Size(0, 40),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                              ),
+                              onPressed: () async {
+                                final updated = await _showTemplateModal(editItem: currentItem, type: 'Body', initialTab: 2);
+                                if (updated != null && ctx.mounted) {
+                                  setDetailState(() => currentItem = updated);
+                                }
+                              },
+                              icon: const Icon(Icons.link_rounded, size: 15),
+                              label: const Text('Edit Links', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.primaryBlue,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                              minimumSize: const Size(0, 40),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                            ),
+                            onPressed: () async {
+                              final updated = await _showTemplateModal(editItem: currentItem, type: currentItem.type);
+                              if (updated != null && ctx.mounted) {
+                                setDetailState(() => currentItem = updated);
+                              }
+                            },
+                            icon: const Icon(Icons.edit_rounded, size: 15),
+                            label: const Text('Edit Template', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primaryBlue,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          _showTemplateModal(editItem: item, type: item.type);
-                        },
-                        icon: const Icon(Icons.edit_rounded, size: 17),
-                        label: const Text('Edit Template'),
-                      ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1044,12 +1180,21 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showTemplateModal(type: _tabController.index == 0 ? 'Subject' : 'Body'),
-        label: const Text('New Template', style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w600)),
-        icon: const Icon(Icons.add_rounded),
-        backgroundColor: AppTheme.primaryBlue,
-        foregroundColor: Colors.white,
+      floatingActionButton: AnimatedBuilder(
+        animation: _tabController,
+        builder: (context, _) {
+          final isSubject = _tabController.index == 0;
+          return FloatingActionButton.extended(
+            onPressed: () => _showTemplateModal(type: isSubject ? 'Subject' : 'Body'),
+            label: Text(
+              isSubject ? 'New Subject' : 'New Body',
+              style: const TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w600),
+            ),
+            icon: const Icon(Icons.add_rounded),
+            backgroundColor: AppTheme.primaryBlue,
+            foregroundColor: Colors.white,
+          );
+        },
       ),
     );
   }
