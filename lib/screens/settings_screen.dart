@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' as import_services;
 import 'package:url_launcher/url_launcher.dart';
+import '../data/template_hub_presets.dart';
 import '../models/template_item.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
@@ -16,15 +19,28 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProviderStateMixin {
+  static const import_services.MethodChannel _settingsChannel =
+      import_services.MethodChannel('com.helloworld.mailflow/settings');
   late TabController _tabController;
   List<TemplateItem> _subjects = [];
   List<TemplateItem> _bodies = [];
+  late final Future<Uint8List?> _defaultBrowserIconFuture;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _defaultBrowserIconFuture = _loadDefaultBrowserIcon();
     _loadTemplates();
+  }
+
+  Future<Uint8List?> _loadDefaultBrowserIcon() async {
+    if (kIsWeb || !Platform.isAndroid) return null;
+    try {
+      return await _settingsChannel.invokeMethod<Uint8List>('getDefaultBrowserIcon');
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -154,6 +170,22 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     }
   }
 
+  Widget _defaultBrowserFallback(IconData fallbackIcon, Color color) {
+    return FutureBuilder<Uint8List?>(
+      future: _defaultBrowserIconFuture,
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Image.memory(bytes, width: 22, height: 22, fit: BoxFit.contain),
+          );
+        }
+        return Icon(fallbackIcon, size: 18, color: color);
+      },
+    );
+  }
+
   Widget _linkLogoBadge(String url) {
     final meta = _linkMeta(url);
     return Container(
@@ -172,14 +204,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                 width: 22,
                 height: 22,
                 fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => Icon(
-                  meta.icon == Icons.public_rounded ? Icons.public_rounded : meta.icon,
-                  size: 18,
-                  color: meta.color,
-                ),
+                errorBuilder: (_, __, ___) => _defaultBrowserFallback(meta.icon, meta.color),
               ),
             )
-          : Icon(meta.icon, size: 18, color: meta.color),
+          : _defaultBrowserFallback(meta.icon, meta.color),
     );
   }
 
@@ -1149,6 +1177,516 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     );
   }
 
+  void _openTemplateHub() {
+    showBlurredDialog(
+      context: context,
+      builder: (ctx) {
+        final maxH = MediaQuery.of(ctx).size.height * 0.88;
+        final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+        return Dialog(
+          backgroundColor: AppTheme.cardBg(ctx),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: AppTheme.border(ctx)),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 680, maxHeight: maxH),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(Icons.auto_awesome_mosaic_rounded, color: accent, size: 19),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Template Hub (20)',
+                              style: TextStyle(fontFamily: 'Outfit', fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.textPrimary(ctx)),
+                            ),
+                            Text(
+                              'Pick any design, edit links & content, and save with a unique name',
+                              style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textSecondary(ctx)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: ListView.separated(
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: kTemplateHubPresets.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, idx) {
+                        final preset = kTemplateHubPresets[idx];
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => _openHubPresetEditor(ctx, preset),
+                          child: Container(
+                            padding: const EdgeInsets.all(13),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surfaceBg(ctx),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: preset.accentColor.withValues(alpha: 0.28)),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(
+                                    color: preset.accentColor.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    '${idx + 1}',
+                                    style: TextStyle(
+                                      fontFamily: 'Outfit',
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: preset.accentColor,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        preset.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'Outfit',
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.textPrimary(ctx),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        preset.subject,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textSecondary(ctx)),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: preset.accentColor.withValues(alpha: 0.12),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              preset.category,
+                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: preset.accentColor),
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.cardBg(ctx),
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(color: AppTheme.border(ctx)),
+                                            ),
+                                            child: Text(
+                                              preset.buttonStyleLabel,
+                                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppTheme.textSecondary(ctx)),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Icon(Icons.arrow_forward_ios_rounded, size: 15, color: preset.accentColor),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openHubPresetEditor(BuildContext hubContext, TemplateHubPreset preset) {
+    final nameCtrl = TextEditingController(text: preset.title);
+    final subjectCtrl = TextEditingController(text: preset.subject);
+    final bodyCtrl = TextEditingController(text: preset.htmlBody);
+    final editLinkCtrl = TextEditingController();
+    int activeTab = 1; // 0 = Code, 1 = Preview, 2 = Links
+    int tabSlideDir = 1;
+    String? nameError;
+    String? bodyError;
+    String? editingUrl;
+
+    showBlurredDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final links = _extractTemplateLinks(bodyCtrl.text);
+          final maxH = MediaQuery.of(ctx).size.height * 0.88;
+
+          Widget tabPill(int idx, IconData icon, String label) {
+            final selected = activeTab == idx;
+            return GestureDetector(
+              onTap: () {
+                if (idx == activeTab) return;
+                setModalState(() {
+                  tabSlideDir = idx > activeTab ? 1 : -1;
+                  activeTab = idx;
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: selected ? preset.accentColor : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 13, color: selected ? Colors.white : AppTheme.textSecondary(ctx)),
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? Colors.white : AppTheme.textSecondary(ctx),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return Dialog(
+            backgroundColor: AppTheme.cardBg(ctx),
+            insetPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(color: AppTheme.border(ctx)),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 680, maxHeight: maxH),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: preset.accentColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(Icons.edit_note_rounded, color: preset.accentColor, size: 18),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Customize & Save Preset',
+                              style: TextStyle(fontFamily: 'Outfit', fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.textPrimary(ctx)),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: nameCtrl,
+                        onChanged: (_) {
+                          if (nameError != null) setModalState(() => nameError = null);
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Unique Template Name',
+                          filled: true,
+                          fillColor: AppTheme.inputBg(ctx),
+                          errorText: nameError,
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: subjectCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Email Subject',
+                          filled: true,
+                          fillColor: AppTheme.inputBg(ctx),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceBg(ctx),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: AppTheme.border(ctx)),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(child: Center(child: tabPill(0, Icons.code_rounded, 'Code'))),
+                            Expanded(child: Center(child: tabPill(1, Icons.visibility_rounded, 'Preview'))),
+                            Expanded(child: Center(child: tabPill(2, Icons.link_rounded, 'Links (${links.length})'))),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, anim) {
+                          final beginOffset = Offset(tabSlideDir * 0.08, 0);
+                          return FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(begin: beginOffset, end: Offset.zero).animate(anim),
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: activeTab == 1
+                            ? RepaintBoundary(
+                                key: ValueKey('hub_prev_${bodyCtrl.text.hashCode}'),
+                                child: HtmlPreviewBox(htmlContent: bodyCtrl.text, minHeight: 240),
+                              )
+                            : activeTab == 2
+                                ? Container(
+                                    key: const ValueKey('hub_links'),
+                                    constraints: const BoxConstraints(minHeight: 140, maxHeight: 300),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.inputBg(ctx),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: AppTheme.border(ctx)),
+                                    ),
+                                    child: ListView.separated(
+                                      shrinkWrap: true,
+                                      padding: EdgeInsets.zero,
+                                      itemCount: links.length,
+                                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                      itemBuilder: (_, idx) {
+                                        final entry = links[idx];
+                                        final isEditingThis = editingUrl == entry.url;
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.cardBg(ctx),
+                                            borderRadius: BorderRadius.circular(12),
+                                            border: Border.all(color: AppTheme.border(ctx)),
+                                          ),
+                                          child: Column(
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  _linkLogoBadge(entry.url),
+                                                  const SizedBox(width: 10),
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                                      children: [
+                                                        Text(
+                                                          _linkMeta(entry.url).label,
+                                                          style: TextStyle(fontFamily: 'Outfit', fontSize: 12, fontWeight: FontWeight.w700, color: _linkMeta(entry.url).color),
+                                                        ),
+                                                        Text(
+                                                          entry.url,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textPrimary(ctx)),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  IconButton(
+                                                    padding: EdgeInsets.zero,
+                                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                                    icon: Icon(isEditingThis ? Icons.close_rounded : Icons.edit_rounded, size: 16, color: preset.accentColor),
+                                                    onPressed: () {
+                                                      setModalState(() {
+                                                        if (isEditingThis) {
+                                                          editingUrl = null;
+                                                        } else {
+                                                          editingUrl = entry.url;
+                                                          editLinkCtrl.text = entry.url;
+                                                        }
+                                                      });
+                                                    },
+                                                  ),
+                                                ],
+                                              ),
+                                              if (isEditingThis) ...[
+                                                const SizedBox(height: 8),
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: TextField(
+                                                        controller: editLinkCtrl,
+                                                        autofocus: true,
+                                                        style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textPrimary(ctx)),
+                                                        decoration: InputDecoration(
+                                                          isDense: true,
+                                                          filled: true,
+                                                          fillColor: AppTheme.inputBg(ctx),
+                                                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    ElevatedButton(
+                                                      onPressed: () {
+                                                        final newUrl = editLinkCtrl.text.trim();
+                                                        if (newUrl.isNotEmpty && newUrl != entry.url) {
+                                                          bodyCtrl.text = bodyCtrl.text.replaceAll(entry.url, newUrl);
+                                                        }
+                                                        setModalState(() => editingUrl = null);
+                                                      },
+                                                      style: ElevatedButton.styleFrom(backgroundColor: preset.accentColor, foregroundColor: Colors.white),
+                                                      child: const Text('Update', style: TextStyle(fontSize: 12)),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  )
+                                : TextField(
+                                    key: const ValueKey('hub_code'),
+                                    controller: bodyCtrl,
+                                    minLines: 8,
+                                    maxLines: 14,
+                                    decoration: InputDecoration(
+                                      filled: true,
+                                      fillColor: AppTheme.inputBg(ctx),
+                                      errorText: bodyError,
+                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: preset.accentColor,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: () async {
+                            final name = nameCtrl.text.trim();
+                            final subj = subjectCtrl.text.trim();
+                            final body = bodyCtrl.text;
+                            if (name.isEmpty) {
+                              setModalState(() => nameError = 'Please enter a unique template name.');
+                              return;
+                            }
+                            final existingNames = <String>{
+                              for (final t in _subjects) t.name.trim().toLowerCase(),
+                              for (final t in _bodies) t.name.trim().toLowerCase(),
+                            };
+                            if (existingNames.contains(name.toLowerCase())) {
+                              setModalState(() => nameError = 'Name "$name" already exists. Enter a unique name.');
+                              return;
+                            }
+                            if (body.trim().isEmpty || !RegExp(r'<[a-zA-Z][^>]*>').hasMatch(body)) {
+                              setModalState(() => bodyError = 'Body must contain valid HTML.');
+                              return;
+                            }
+
+                            final nowMs = DateTime.now().millisecondsSinceEpoch;
+                            if (subj.isNotEmpty) {
+                              await StorageService.saveTemplate(TemplateItem(
+                                id: '${nowMs}_sub',
+                                name: name,
+                                content: subj,
+                                type: 'Subject',
+                              ));
+                            }
+                            await StorageService.saveTemplate(TemplateItem(
+                              id: '${nowMs}_body',
+                              name: name,
+                              content: body,
+                              type: 'Body',
+                            ));
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (hubContext.mounted) Navigator.pop(hubContext);
+                            await _loadTemplates();
+                            if (mounted) {
+                              AppTheme.showThemedSnackBar(
+                                context,
+                                'Saved "$name" to Subjects & Bodies',
+                                icon: Icons.check_circle_rounded,
+                                accentColor: AppTheme.successGreen,
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.save_rounded, size: 18),
+                          label: const Text('Save Subject & Body', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
@@ -1160,6 +1698,22 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
         flexibleSpace: buildGlassAppBarBackground(),
         elevation: 0,
         iconTheme: IconThemeData(color: AppTheme.textPrimary(context)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: TextButton.icon(
+              onPressed: _openTemplateHub,
+              style: TextButton.styleFrom(
+                backgroundColor: accent.withValues(alpha: 0.12),
+                foregroundColor: accent,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              icon: const Icon(Icons.auto_awesome_mosaic_rounded, size: 17),
+              label: const Text('20 Hub', style: TextStyle(fontFamily: 'Outfit', fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ],
         bottom: TabBar(
           controller: _tabController,
           labelColor: accent,

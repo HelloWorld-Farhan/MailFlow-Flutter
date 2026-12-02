@@ -790,4 +790,42 @@ class BackendService {
       _connectSocket();
     });
   }
+
+  /// Sends user feedback to the backend `/feedback` endpoint (admin copy + user thank-you email).
+  static Future<void> submitFeedback({
+    required String userName,
+    required String userEmail,
+    required String category,
+    required String message,
+    int rating = 5,
+    String appVersion = '',
+    String deviceInfo = '',
+  }) async {
+    final uri = Uri.parse('${AppConfig.backendApiUrl}/feedback');
+    final res = await _client
+        .post(
+          uri,
+          headers: _workerHeaders,
+          body: jsonEncode({
+            'userName': userName.trim(),
+            'userEmail': userEmail.trim(),
+            'category': category.trim(),
+            'rating': rating,
+            'message': message.trim(),
+            'appVersion': appVersion,
+            'deviceInfo': deviceInfo,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      String msg = 'Failed to submit feedback (${res.statusCode})';
+      try {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map && decoded['error'] != null) {
+          msg = decoded['error'].toString();
+        }
+      } catch (_) {}
+      throw Exception(msg);
+    }
+  }
 }

@@ -2,6 +2,10 @@ package com.helloworld.mailflow
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -10,6 +14,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 
 class MainActivity : FlutterActivity() {
     private val settingsChannel = "com.helloworld.mailflow/settings"
@@ -69,9 +74,44 @@ class MainActivity : FlutterActivity() {
                         openPermissionScreen(type)
                         result.success(true)
                     }
+                    "getDefaultBrowserIcon" -> {
+                        result.success(loadDefaultBrowserIconBytes())
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun loadDefaultBrowserIconBytes(): ByteArray? {
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+            val pm = packageManager
+            val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            } ?: return null
+
+            val drawable = resolveInfo.loadIcon(pm)
+            val bitmap = if (drawable is BitmapDrawable && drawable.bitmap != null) {
+                drawable.bitmap
+            } else {
+                val w = drawable.intrinsicWidth.coerceIn(48, 128)
+                val h = drawable.intrinsicHeight.coerceIn(48, 128)
+                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
+                    val canvas = Canvas(bmp)
+                    drawable.setBounds(0, 0, canvas.width, canvas.height)
+                    drawable.draw(canvas)
+                }
+            }
+            ByteArrayOutputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
+                out.toByteArray()
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun openPermissionScreen(type: String) {

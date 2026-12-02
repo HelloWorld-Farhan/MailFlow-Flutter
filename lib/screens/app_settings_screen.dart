@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,7 +7,9 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/backend_service.dart';
 import '../services/notification_service.dart';
+import '../services/storage_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_widgets.dart';
@@ -33,7 +36,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   bool _notifPermGranted = true;
   bool _checkingUpdate = false;
   UpdateCheckResult? _updateResult;
-  final Set<String> _expandedVersions = {};
 
   @override
   void initState() {
@@ -467,135 +469,490 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                   ),
                   if (_updateResult != null) ...[
                     const SizedBox(height: 12),
-                    Builder(
-                      builder: (context) {
-                        final releases = _updateResult!.allReleases.isNotEmpty
-                            ? _updateResult!.allReleases
-                            : (release != null ? [release] : const <ReleaseInfo>[]);
-                        if (releases.isEmpty) return const SizedBox.shrink();
-                        return Column(
-                          children: [
-                            for (int idx = 0; idx < releases.length; idx++) ...[
-                              if (idx > 0) const SizedBox(height: 8),
-                              Builder(
-                                builder: (context) {
-                                  final r = releases[idx];
-                                  final isLatest = idx == 0;
-                                  final isExpanded = _expandedVersions.contains(r.version);
-                                  return Container(
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.surfaceBg(context),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: isExpanded ? accent.withValues(alpha: 0.45) : AppTheme.border(context),
-                                      ),
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        InkWell(
-                                          borderRadius: BorderRadius.circular(12),
-                                          onTap: () {
-                                            setState(() {
-                                              if (isExpanded) {
-                                                _expandedVersions.remove(r.version);
-                                              } else {
-                                                _expandedVersions.add(r.version);
-                                              }
-                                            });
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                            child: Row(
-                                              children: [
-                                                Icon(
-                                                  isLatest ? Icons.new_releases_rounded : Icons.history_rounded,
-                                                  size: 16,
-                                                  color: isLatest ? accent : AppTheme.textSecondary(context),
-                                                ),
-                                                const SizedBox(width: 8),
-                                                Text(
-                                                  'v${r.version}',
-                                                  style: TextStyle(
-                                                    fontFamily: 'Outfit',
-                                                    fontSize: 13.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppTheme.textPrimary(context),
-                                                  ),
-                                                ),
-                                                if (isLatest) ...[
-                                                  const SizedBox(width: 8),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                    decoration: BoxDecoration(
-                                                      color: accent.withValues(alpha: 0.14),
-                                                      borderRadius: BorderRadius.circular(6),
-                                                    ),
-                                                    child: Text(
-                                                      'LATEST',
-                                                      style: TextStyle(
-                                                        fontFamily: 'Inter',
-                                                        fontSize: 9.5,
-                                                        fontWeight: FontWeight.w800,
-                                                        color: accent,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                                const Spacer(),
-                                                AnimatedRotation(
-                                                  turns: isExpanded ? 0.5 : 0.0,
-                                                  duration: const Duration(milliseconds: 180),
-                                                  child: Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: AppTheme.textSecondary(context)),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        AnimatedSize(
-                                          duration: const Duration(milliseconds: 200),
-                                          curve: Curves.easeOutCubic,
-                                          child: isExpanded
-                                              ? Padding(
-                                                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                                                  child: Column(
-                                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                                    children: [
-                                                      Divider(height: 1, color: AppTheme.border(context)),
-                                                      const SizedBox(height: 8),
-                                                      _buildCategorizedReleaseBody(context, r, accent),
-                                                    ],
-                                                  ),
-                                                )
-                                              : const SizedBox.shrink(),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _showAllUpdatesDialog(context, accent),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                            icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                            label: const Text('All Updates & Features', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                        if (hasUpdate) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: () => UpdateDialog.show(context, initialResult: _updateResult),
+                              style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                               ),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                  if (hasUpdate) ...[
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: () => UpdateDialog.show(context, initialResult: _updateResult),
-                        style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 11)),
-                        icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const Text('Update Now', style: TextStyle(fontSize: 13)),
-                      ),
+                              icon: const Icon(Icons.download_rounded, size: 17),
+                              label: const Text('Update Now', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ],
               ),
             ),
+
+            const SizedBox(height: 18),
+            _sectionHeader(context, 'FEEDBACK & SUPPORT'),
+            GlassContainer(
+              borderRadius: 18,
+              blurSigma: 0,
+              color: AppTheme.cardBg(context),
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.rate_review_rounded, color: accent, size: 22),
+                ),
+                title: Text(
+                  'Send Feedback',
+                  style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700, fontSize: 15, color: AppTheme.textPrimary(context)),
+                ),
+                subtitle: Text(
+                  'Share what you want updated or improved',
+                  style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context)),
+                ),
+                trailing: Icon(Icons.chevron_right_rounded, color: AppTheme.textSecondary(context)),
+                onTap: _showFeedbackDialog,
+              ),
+            ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showAllUpdatesDialog(BuildContext context, Color accent) {
+    final release = _updateResult?.latestRelease;
+    final releases = _updateResult?.allReleases.isNotEmpty == true
+        ? _updateResult!.allReleases
+        : (release != null ? [release] : const <ReleaseInfo>[]);
+    final expanded = <String>{};
+
+    showBlurredDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final maxH = MediaQuery.of(ctx).size.height * 0.82;
+          return Dialog(
+            backgroundColor: AppTheme.cardBg(ctx),
+            insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(color: AppTheme.border(ctx)),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 560, maxHeight: maxH),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Icon(Icons.auto_awesome_rounded, color: accent, size: 20),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Updates & Features',
+                                style: TextStyle(
+                                  fontFamily: 'Outfit',
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.textPrimary(ctx),
+                                ),
+                              ),
+                              Text(
+                                '${releases.length} version${releases.length == 1 ? '' : 's'} available',
+                                style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(ctx)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: releases.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final r = releases[idx];
+                          final isLatest = idx == 0;
+                          final isOpen = expanded.contains(r.version);
+                          return Container(
+                            decoration: BoxDecoration(
+                              color: AppTheme.surfaceBg(ctx),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isOpen ? accent.withValues(alpha: 0.45) : AppTheme.border(ctx),
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () {
+                                    setDialogState(() {
+                                      if (isOpen) {
+                                        expanded.remove(r.version);
+                                      } else {
+                                        expanded.add(r.version);
+                                      }
+                                    });
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          isLatest ? Icons.new_releases_rounded : Icons.history_rounded,
+                                          size: 17,
+                                          color: isLatest ? accent : AppTheme.textSecondary(ctx),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          'v${r.version}',
+                                          style: TextStyle(
+                                            fontFamily: 'Outfit',
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.textPrimary(ctx),
+                                          ),
+                                        ),
+                                        if (isLatest) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: accent.withValues(alpha: 0.14),
+                                              borderRadius: BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              'LATEST',
+                                              style: TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: accent,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                        const Spacer(),
+                                        AnimatedRotation(
+                                          turns: isOpen ? 0.5 : 0.0,
+                                          duration: const Duration(milliseconds: 200),
+                                          child: Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: AppTheme.textSecondary(ctx)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                ClipRect(
+                                  child: AnimatedSize(
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 220),
+                                      switchInCurve: Curves.easeOutCubic,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      transitionBuilder: (child, anim) => AnimatedBuilder(
+                                        animation: anim,
+                                        child: child,
+                                        builder: (context, child) {
+                                          final sigma = (1.0 - anim.value) * 5.0;
+                                          return ImageFiltered(
+                                            imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                                            child: FadeTransition(opacity: anim, child: child),
+                                          );
+                                        },
+                                      ),
+                                      child: isOpen
+                                          ? Padding(
+                                              key: ValueKey('open_${r.version}'),
+                                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Divider(height: 1, color: AppTheme.border(ctx)),
+                                                  const SizedBox(height: 8),
+                                                  _buildCategorizedReleaseBody(ctx, r, accent),
+                                                ],
+                                              ),
+                                            )
+                                          : SizedBox.shrink(key: ValueKey('closed_${r.version}')),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showFeedbackDialog() async {
+    final savedSenders = await StorageService.getSenderEmails();
+    if (!mounted) return;
+    final nameCtrl = TextEditingController();
+    final emailCtrl = TextEditingController(text: savedSenders.isNotEmpty ? savedSenders.first : '');
+    final msgCtrl = TextEditingController();
+    final categories = ['New Feature', 'UI / Design', 'Bug Fix', 'Performance', 'Templates', 'Other'];
+    String selectedCategory = categories.first;
+    int rating = 5;
+    bool sending = false;
+    String? errorText;
+
+    await showBlurredDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+          return Dialog(
+            backgroundColor: AppTheme.cardBg(ctx),
+            insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+              side: BorderSide(color: AppTheme.border(ctx)),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520, maxHeight: MediaQuery.of(ctx).size.height * 0.86),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(11),
+                            ),
+                            child: Icon(Icons.rate_review_rounded, color: accent, size: 20),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Send Feedback',
+                                  style: TextStyle(fontFamily: 'Outfit', fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.textPrimary(ctx)),
+                                ),
+                                Text(
+                                  'Tell us what you want updated in MailFlow',
+                                  style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(ctx)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: sending ? null : () => Navigator.pop(ctx),
+                            icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: nameCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: InputDecoration(
+                          labelText: 'Your Name',
+                          hintText: 'e.g. Farhan Khalid',
+                          filled: true,
+                          fillColor: AppTheme.inputBg(ctx),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: InputDecoration(
+                          labelText: 'Your Email ID',
+                          hintText: 'you@example.com',
+                          filled: true,
+                          fillColor: AppTheme.inputBg(ctx),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'What would you like to update?',
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary(ctx)),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final c in categories)
+                            ChoiceChip(
+                              label: Text(c, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                              selected: selectedCategory == c,
+                              selectedColor: accent.withValues(alpha: 0.18),
+                              onSelected: (_) => setDialogState(() => selectedCategory = c),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Text(
+                            'Rating:',
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, fontWeight: FontWeight.w600, color: AppTheme.textSecondary(ctx)),
+                          ),
+                          const SizedBox(width: 8),
+                          for (int i = 1; i <= 5; i++)
+                            GestureDetector(
+                              onTap: () => setDialogState(() => rating = i),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 3),
+                                child: Icon(
+                                  i <= rating ? Icons.star_rounded : Icons.star_border_rounded,
+                                  color: AppTheme.warningAmber,
+                                  size: 24,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: msgCtrl,
+                        minLines: 4,
+                        maxLines: 7,
+                        decoration: InputDecoration(
+                          labelText: 'Feedback Details',
+                          hintText: 'Describe the feature, update, or issue...',
+                          alignLabelWithHint: true,
+                          filled: true,
+                          fillColor: AppTheme.inputBg(ctx),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      if (errorText != null) ...[
+                        const SizedBox(height: 10),
+                        Text(errorText!, style: const TextStyle(color: AppTheme.errorRed, fontSize: 12, fontWeight: FontWeight.w600)),
+                      ],
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: accent,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: sending
+                              ? null
+                              : () async {
+                                  final name = nameCtrl.text.trim();
+                                  final email = emailCtrl.text.trim();
+                                  final msg = msgCtrl.text.trim();
+                                  if (name.isEmpty || !email.contains('@') || msg.isEmpty) {
+                                    setDialogState(() => errorText = 'Please enter your name, a valid email ID, and feedback details.');
+                                    return;
+                                  }
+                                  setDialogState(() {
+                                    sending = true;
+                                    errorText = null;
+                                  });
+                                  try {
+                                    await BackendService.submitFeedback(
+                                      userName: name,
+                                      userEmail: email,
+                                      category: selectedCategory,
+                                      message: msg,
+                                      rating: rating,
+                                      appVersion: _version.isNotEmpty ? _version : '4.0.0',
+                                      deviceInfo: Platform.operatingSystem,
+                                    );
+                                    if (!ctx.mounted) return;
+                                    Navigator.pop(ctx);
+                                    if (mounted) {
+                                      AppTheme.showThemedSnackBar(
+                                        context,
+                                        'Thank you! Feedback sent — check your email for confirmation.',
+                                        icon: Icons.check_circle_rounded,
+                                        accentColor: AppTheme.successGreen,
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (ctx.mounted) {
+                                      setDialogState(() {
+                                        sending = false;
+                                        errorText = e.toString().replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  }
+                                },
+                          icon: sending
+                              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                              : const Icon(Icons.send_rounded, size: 17),
+                          label: Text(sending ? 'Sending...' : 'Submit Feedback', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
