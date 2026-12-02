@@ -17,7 +17,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
 # Versioning rule: v3.x.y holds 20 updates total (minor 0..9, patch 0..1; every 2 updates increments minor; after 3.9.1 / 20th update, roll to 4.0.0)
-version: 3.2.6+83
+version: 3.2.7+84
 
 environment:
   sdk: ^3.12.2
@@ -44,6 +44,7 @@ dependencies:
   timezone: ^0.11.2
   flutter_widget_from_html_core: ^0.17.4
   url_launcher: ^6.3.3
+  video_player: ^2.9.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -71,6 +72,7 @@ flutter:
   assets:
     - assets/Logo.png
     - assets/Black-Logo.png
+    - assets/scheduling_loader.mp4
   #   - images/a_dot_ham.jpeg
 
   # An image asset can refer to one or more resolution-specific "variants", see

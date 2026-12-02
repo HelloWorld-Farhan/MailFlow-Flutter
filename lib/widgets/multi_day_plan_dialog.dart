@@ -27,7 +27,7 @@ Future<bool?> showMultiDayPlanDialog(
   return showBlurredDialog<bool>(
     context: context,
     builder: (ctx) {
-      final expandedDays = <int>{0};
+      final expandedDays = <int>{};
       final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
       final maxW = min(MediaQuery.of(ctx).size.width * 0.92, 470.0);
       final maxH = MediaQuery.of(ctx).size.height * 0.80;

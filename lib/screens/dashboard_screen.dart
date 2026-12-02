@@ -10,6 +10,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 import '../models/scheduled_email.dart';
 import '../services/app_config.dart';
 import '../services/backend_service.dart';
@@ -457,9 +458,13 @@ class _DashboardScreenState extends State<DashboardScreen>
           onOpenDraft: (d) => _openScheduleModal(existingEmail: d, isDraft: true),
         ),
       ),
-    ).then((_) {
+    ).then((created) {
       FocusManager.instance.primaryFocus?.unfocus();
       _loadDrafts();
+      if (created == true && mounted) {
+        setState(() => _selectedTab = 0);
+        _loadHistory();
+      }
     });
   }
 
@@ -1638,11 +1643,14 @@ class _EmailCard extends StatelessWidget {
                               () {
                                 final gap = item.delayMinutes;
                                 if (gap <= 0) return 'Instant burst • ~1 min total';
+                                String fmtMin(int m) => m >= 60 ? '${m ~/ 60}h ${m % 60}m' : '$m min';
                                 final totalMin = (total - 1) * gap;
-                                final durLabel = totalMin >= 60
-                                    ? '${totalMin ~/ 60}h ${totalMin % 60}m'
-                                    : '$totalMin min';
-                                return '${gap}m gap • Total: $durLabel';
+                                if (item.dailyLimit > 0 && total > item.dailyLimit) {
+                                  final day1Count = item.dailyLimit.clamp(1, total);
+                                  final day1Min = (day1Count - 1) * gap;
+                                  return '${gap}m gap • Total: ${fmtMin(totalMin)} • Day 1: ${fmtMin(day1Min)}';
+                                }
+                                return '${gap}m gap • Total: ${fmtMin(totalMin)}';
                               }(),
                               style: TextStyle(
                                 fontFamily: 'Inter',
@@ -1650,7 +1658,7 @@ class _EmailCard extends StatelessWidget {
                                 fontWeight: FontWeight.w600,
                                 color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
                               ),
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ],
@@ -3661,17 +3669,31 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
     setState(() => _isSubmitting = true);
     try {
-      if (widget.editEmail != null && !widget.isDraft && widget.editEmail!.status == 'Paused') {
-        await BackendService.updatePausedCampaign(newEmail);
-      } else {
-        if (widget.editEmail != null && !widget.isDraft) {
-          await BackendService.deleteCampaign(widget.editEmail!.id);
-        }
-        await BackendService.createCampaign(newEmail);
+      String? submitError;
+      final ok = await showBlurredDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _SchedulingProgressDialog(
+          task: () async {
+            if (widget.editEmail != null && !widget.isDraft && widget.editEmail!.status == 'Paused') {
+              await BackendService.updatePausedCampaign(newEmail);
+            } else {
+              if (widget.editEmail != null && !widget.isDraft) {
+                await BackendService.deleteCampaign(widget.editEmail!.id);
+              }
+              await BackendService.createCampaign(newEmail);
+            }
+            _savedOrSubmitted = true;
+            await _clearSubmittedDrafts(newEmail.scheduleName ?? '');
+          },
+          onError: (e) => submitError = e.toString(),
+        ),
+      );
+      if (ok == true) {
+        if (mounted) Navigator.pop(context, true);
+      } else if (submitError != null) {
+        _showMsg('date', 'Backend error: $submitError');
       }
-      _savedOrSubmitted = true;
-      await _clearSubmittedDrafts(newEmail.scheduleName ?? '');
-      if (mounted) Navigator.pop(context);
     } catch (e) {
       _showMsg('date', 'Backend error: $e');
     } finally {
@@ -6035,6 +6057,139 @@ class _ConflictOptionState extends State<_ConflictOption> {
             ),
             Icon(Icons.arrow_forward_ios_rounded, size: 14, color: widget.color.withOpacity(0.6)),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+class _SchedulingProgressDialog extends StatefulWidget {
+  final Future<void> Function() task;
+  final ValueChanged<Object> onError;
+
+  const _SchedulingProgressDialog({
+    required this.task,
+    required this.onError,
+  });
+
+  @override
+  State<_SchedulingProgressDialog> createState() => _SchedulingProgressDialogState();
+}
+
+class _SchedulingProgressDialogState extends State<_SchedulingProgressDialog> {
+  VideoPlayerController? _controller;
+  bool _videoReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initVideo();
+    _runTask();
+  }
+
+  Future<void> _initVideo() async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
+    try {
+      final ctrl = VideoPlayerController.asset('assets/scheduling_loader.mp4');
+      _controller = ctrl;
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.setVolume(0.0);
+      await ctrl.play();
+      if (mounted) setState(() => _videoReady = true);
+    } catch (_) {}
+  }
+
+  Future<void> _runTask() async {
+    try {
+      await widget.task();
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      widget.onError(e);
+      if (mounted) Navigator.of(context).pop(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+    return PopScope(
+      canPop: false,
+      child: Center(
+        child: Container(
+          width: min(MediaQuery.of(context).size.width * 0.86, 360.0),
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg(context),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppTheme.border(context)),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.18),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    height: 170,
+                    width: double.infinity,
+                    color: AppTheme.surfaceBg(context),
+                    child: _videoReady && _controller != null
+                        ? FittedBox(
+                            fit: BoxFit.cover,
+                            clipBehavior: Clip.hardEdge,
+                            child: SizedBox(
+                              width: _controller!.value.size.width,
+                              height: _controller!.value.size.height,
+                              child: VideoPlayer(_controller!),
+                            ),
+                          ).animate().fade(duration: 200.ms)
+                        : Center(
+                            child: CircularProgressIndicator(color: accent, strokeWidth: 2.5),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Creating Your Schedule...',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary(context),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Preparing recipients & syncing cloud dispatch.\nYou can minimize the app safely — it finishes in the background.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: AppTheme.textSecondary(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

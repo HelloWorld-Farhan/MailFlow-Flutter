@@ -22,7 +22,8 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   Map<String, int> _todayLimits = {};
   Map<String, Map<String, int>> _history = {};
   String _selectedDate = 'Today'; // 'Today' | 'DD/MM/YYYY' | 'All'
-  String _statusFilter = 'All'; // 'All' | 'Active' | 'Near' | 'Full' | 'Unused'
+  String? _openDateDropdown; // 'Previous' | 'Future' | null
+  String _statusFilter = 'All'; // 'All' | 'Safe' | 'Near' | 'Full' | 'Unused'
   String? _activeChartSender;
   final TextEditingController _searchCtrl = TextEditingController();
 
@@ -204,8 +205,21 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   @override
   Widget build(BuildContext context) {
     final todayKey = DateHelpers.todayDmy();
-    final otherDates = _history.keys.where((d) => d != todayKey).toList().reversed.toList();
-    final dateOptions = ['Today', ...otherDates, 'All'];
+    final todayDt = DateHelpers.parseDmy(todayKey);
+    final previousDates = _history.keys.where((d) {
+      if (d == todayKey) return false;
+      final parsed = DateHelpers.parseDmy(d);
+      if (parsed == null || todayDt == null) return false;
+      return parsed.isBefore(todayDt);
+    }).toList()
+      ..sort((a, b) => DateHelpers.parseDmy(a)!.compareTo(DateHelpers.parseDmy(b)!));
+    final futureDates = _history.keys.where((d) {
+      if (d == todayKey) return false;
+      final parsed = DateHelpers.parseDmy(d);
+      if (parsed == null || todayDt == null) return false;
+      return parsed.isAfter(todayDt);
+    }).toList()
+      ..sort((a, b) => DateHelpers.parseDmy(a)!.compareTo(DateHelpers.parseDmy(b)!));
     final entries = _filteredEntries;
     final dataset = _activeDataset;
     final totalUsed = dataset.values.fold<int>(0, (sum, v) => sum + v);
@@ -467,30 +481,98 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(
-                              children: dateOptions.map((d) {
-                                final selected = _selectedDate == d;
-                                return Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ChoiceChip(
-                                    label: Text(
-                                      d == 'All' ? 'All Days' : d,
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: selected ? Colors.white : AppTheme.textPrimary(context),
-                                      ),
-                                    ),
-                                    selected: selected,
-                                    selectedColor: AppTheme.primaryBlue,
-                                    backgroundColor: AppTheme.cardBg(context),
-                                    side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
-                                    showCheckmark: false,
-                                    onSelected: (_) => setState(() => _selectedDate = d),
-                                  ),
-                                );
-                              }).toList(),
+                              children: [
+                                _dateDropdownChip(
+                                  context,
+                                  label: previousDates.contains(_selectedDate)
+                                      ? _selectedDate
+                                      : 'Previous (${previousDates.length})',
+                                  isActive: previousDates.contains(_selectedDate),
+                                  isOpen: _openDateDropdown == 'Previous',
+                                  onTap: () => setState(() {
+                                    _openDateDropdown = _openDateDropdown == 'Previous' ? null : 'Previous';
+                                  }),
+                                ),
+                                const SizedBox(width: 6),
+                                _dateFilterChip(
+                                  context,
+                                  label: 'All Days',
+                                  selected: _selectedDate == 'All',
+                                  onTap: () => setState(() {
+                                    _selectedDate = 'All';
+                                    _openDateDropdown = null;
+                                  }),
+                                ),
+                                const SizedBox(width: 6),
+                                _dateFilterChip(
+                                  context,
+                                  label: 'Today',
+                                  selected: _selectedDate == 'Today',
+                                  onTap: () => setState(() {
+                                    _selectedDate = 'Today';
+                                    _openDateDropdown = null;
+                                  }),
+                                ),
+                                const SizedBox(width: 6),
+                                _dateDropdownChip(
+                                  context,
+                                  label: futureDates.contains(_selectedDate)
+                                      ? _selectedDate
+                                      : 'Future (${futureDates.length})',
+                                  isActive: futureDates.contains(_selectedDate),
+                                  isOpen: _openDateDropdown == 'Future',
+                                  onTap: () => setState(() {
+                                    _openDateDropdown = _openDateDropdown == 'Future' ? null : 'Future';
+                                  }),
+                                ),
+                              ],
                             ),
+                          ),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            child: _openDateDropdown == null
+                                ? const SizedBox.shrink()
+                                : Builder(builder: (_) {
+                                    final list = _openDateDropdown == 'Previous' ? previousDates : futureDates;
+                                    return Container(
+                                      width: double.infinity,
+                                      margin: const EdgeInsets.only(top: 8),
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.cardBg(context),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: AppTheme.border(context)),
+                                      ),
+                                      child: list.isEmpty
+                                          ? Text(
+                                              _openDateDropdown == 'Previous'
+                                                  ? 'No previous days saved yet.'
+                                                  : 'No future scheduled days yet.',
+                                              style: TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 12,
+                                                color: AppTheme.textSecondary(context),
+                                              ),
+                                            )
+                                          : Wrap(
+                                              spacing: 6,
+                                              runSpacing: 6,
+                                              children: list.map((d) {
+                                                final sel = _selectedDate == d;
+                                                return _dateFilterChip(
+                                                  context,
+                                                  label: d,
+                                                  selected: sel,
+                                                  onTap: () => setState(() {
+                                                    _selectedDate = d;
+                                                    _openDateDropdown = null;
+                                                  }),
+                                                );
+                                              }).toList(),
+                                            ),
+                                    );
+                                  }),
                           ),
                           const SizedBox(height: 6),
                           TextField(
@@ -806,6 +888,73 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
           ],
         ),
       ),
+    );
+  }
+
+  Widget _dateFilterChip(
+    BuildContext context, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: selected ? Colors.white : AppTheme.textPrimary(context),
+        ),
+      ),
+      selected: selected,
+      selectedColor: AppTheme.primaryBlue,
+      backgroundColor: AppTheme.cardBg(context),
+      side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
+    );
+  }
+
+  Widget _dateDropdownChip(
+    BuildContext context, {
+    required String label,
+    required bool isActive,
+    required bool isOpen,
+    required VoidCallback onTap,
+  }) {
+    final highlighted = isActive || isOpen;
+    return ChoiceChip(
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: isActive ? Colors.white : AppTheme.textPrimary(context),
+            ),
+          ),
+          const SizedBox(width: 2),
+          AnimatedRotation(
+            turns: isOpen ? 0.5 : 0.0,
+            duration: const Duration(milliseconds: 180),
+            child: Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 15,
+              color: isActive ? Colors.white : AppTheme.textSecondary(context),
+            ),
+          ),
+        ],
+      ),
+      selected: isActive,
+      selectedColor: AppTheme.primaryBlue,
+      backgroundColor: AppTheme.cardBg(context),
+      side: BorderSide(color: highlighted ? AppTheme.primaryBlue : AppTheme.border(context)),
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
     );
   }
 
