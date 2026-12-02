@@ -292,9 +292,23 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
               }
               setModalState(() => isUpdatingLink = true);
               await Future.delayed(const Duration(milliseconds: 220));
-              final updatedHtml = contentController.text.replaceAll(oldUrl, newUrl);
+              var updatedHtml = contentController.text.replaceAll(oldUrl, newUrl);
+              final escapedOld = oldUrl.replaceAll('&', '&amp;');
+              if (escapedOld != oldUrl) {
+                updatedHtml = updatedHtml.replaceAll(escapedOld, newUrl);
+              }
               contentController.text = updatedHtml;
               contentController.selection = TextSelection.collapsed(offset: updatedHtml.length);
+              if (editItem != null) {
+                final savedName = nameController.text.trim().isNotEmpty ? nameController.text.trim() : editItem.name;
+                await StorageService.updateTemplate(TemplateItem(
+                  id: editItem.id,
+                  name: savedName,
+                  content: updatedHtml,
+                  type: type,
+                ));
+                _loadTemplates();
+              }
               if (!dialogContext.mounted) return;
               setModalState(() {
                 isUpdatingLink = false;
@@ -304,10 +318,152 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
               if (mounted) {
                 AppTheme.showThemedSnackBar(
                   this.context,
-                  'Link updated in HTML template',
+                  'Old link removed & new link saved',
                   icon: Icons.check_circle_rounded,
                   accentColor: AppTheme.successGreen,
                 );
+              }
+            }
+
+            Future<void> openEditLinkPopup(String oldUrl) async {
+              editLinkController.text = oldUrl;
+              final meta = _linkMeta(oldUrl);
+              String? linkError;
+              final result = await showBlurredDialog<String>(
+                context: dialogContext,
+                builder: (linkCtx) => StatefulBuilder(
+                  builder: (linkCtx, setLinkState) {
+                    return Dialog(
+                      backgroundColor: AppTheme.cardBg(linkCtx),
+                      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22),
+                        side: BorderSide(color: AppTheme.border(linkCtx)),
+                      ),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  _linkLogoBadge(oldUrl),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Edit ${meta.label}',
+                                          style: TextStyle(
+                                            fontFamily: 'Outfit',
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.textPrimary(linkCtx),
+                                          ),
+                                        ),
+                                        Text(
+                                          'Replaces the old link everywhere in this HTML',
+                                          style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textSecondary(linkCtx)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => Navigator.pop(linkCtx),
+                                    icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(linkCtx)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              TextField(
+                                controller: editLinkController,
+                                autofocus: true,
+                                minLines: 2,
+                                maxLines: 5,
+                                keyboardType: TextInputType.url,
+                                onChanged: (_) {
+                                  if (linkError != null) setLinkState(() => linkError = null);
+                                },
+                                style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textPrimary(linkCtx)),
+                                decoration: InputDecoration(
+                                  labelText: 'Full Link URL',
+                                  hintText: 'Paste new link URL...',
+                                  filled: true,
+                                  fillColor: AppTheme.inputBg(linkCtx),
+                                  errorText: linkError,
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                  suffixIcon: IconButton(
+                                    tooltip: 'Clear link',
+                                    icon: const Icon(Icons.clear_rounded, size: 19),
+                                    onPressed: () {
+                                      editLinkController.clear();
+                                      setLinkState(() => linkError = null);
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  onPressed: () {
+                                    editLinkController.clear();
+                                    setLinkState(() => linkError = null);
+                                  },
+                                  icon: const Icon(Icons.backspace_outlined, size: 15),
+                                  label: const Text('Clear', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton(
+                                      onPressed: () => Navigator.pop(linkCtx),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(vertical: 11),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                                      ),
+                                      child: const Text('Cancel', style: TextStyle(fontSize: 13)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      onPressed: () {
+                                        final v = editLinkController.text.trim();
+                                        if (v.isEmpty) {
+                                          setLinkState(() => linkError = 'Please enter a valid link URL.');
+                                          return;
+                                        }
+                                        Navigator.pop(linkCtx, v);
+                                      },
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppTheme.primaryBlue,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(vertical: 11),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                                      ),
+                                      icon: const Icon(Icons.check_rounded, size: 17),
+                                      label: const Text('Save Link', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              );
+              if (result != null && dialogContext.mounted) {
+                await applyLinkEdit(oldUrl, result);
               }
             }
 
@@ -625,57 +781,15 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                                                                 tooltip: 'Edit link',
                                                                 padding: EdgeInsets.zero,
                                                                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                                                icon: Icon(
-                                                                  isEditingThis ? Icons.close_rounded : Icons.edit_rounded,
+                                                                icon: const Icon(
+                                                                  Icons.edit_rounded,
                                                                   size: 16,
                                                                   color: AppTheme.primaryBlue,
                                                                 ),
-                                                                onPressed: () {
-                                                                  setModalState(() {
-                                                                    if (isEditingThis) {
-                                                                      editingUrl = null;
-                                                                    } else {
-                                                                      editingUrl = entry.url;
-                                                                      editLinkController.text = entry.url;
-                                                                    }
-                                                                  });
-                                                                },
+                                                                onPressed: () => openEditLinkPopup(entry.url),
                                                               ),
                                                             ],
                                                           ),
-                                                          if (isEditingThis) ...[
-                                                            const SizedBox(height: 8),
-                                                            Row(
-                                                              children: [
-                                                                Expanded(
-                                                                  child: TextField(
-                                                                    controller: editLinkController,
-                                                                    autofocus: true,
-                                                                    style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: AppTheme.textPrimary(context)),
-                                                                    decoration: InputDecoration(
-                                                                      isDense: true,
-                                                                      hintText: 'Enter new link URL...',
-                                                                      filled: true,
-                                                                      fillColor: AppTheme.inputBg(context),
-                                                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                                const SizedBox(width: 8),
-                                                                ElevatedButton(
-                                                                  onPressed: () => applyLinkEdit(entry.url, editLinkController.text),
-                                                                  style: ElevatedButton.styleFrom(
-                                                                    backgroundColor: AppTheme.primaryBlue,
-                                                                    foregroundColor: Colors.white,
-                                                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                                                  ),
-                                                                  child: const Text('Update', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                                                                ),
-                                                              ],
-                                                            ),
-                                                          ],
                                                         ],
                                                       ),
                                                     );

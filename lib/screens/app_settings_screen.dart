@@ -852,9 +852,20 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                         children: [
                           for (final c in categories)
                             ChoiceChip(
-                              label: Text(c, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                              label: Text(
+                                c,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: selectedCategory == c ? accent : AppTheme.textPrimary(ctx),
+                                ),
+                              ),
                               selected: selectedCategory == c,
-                              selectedColor: accent.withValues(alpha: 0.18),
+                              selectedColor: accent.withValues(alpha: 0.16),
+                              checkmarkColor: accent,
+                              side: BorderSide(
+                                color: selectedCategory == c ? accent : AppTheme.border(ctx),
+                              ),
                               onSelected: (_) => setDialogState(() => selectedCategory = c),
                             ),
                         ],
