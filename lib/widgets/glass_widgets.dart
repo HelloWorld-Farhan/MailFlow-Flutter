@@ -226,9 +226,11 @@ Future<T?> showBlurredDialog<T>({
           FadeTransition(
             opacity: curved,
             child: IgnorePointer(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: const SizedBox.expand(),
+              child: RepaintBoundary(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: const SizedBox.expand(),
+                ),
               ),
             ),
           ),
@@ -279,9 +281,11 @@ Future<T?> showBlurredBottomSheet<T>({
           FadeTransition(
             opacity: curved,
             child: IgnorePointer(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: const SizedBox.expand(),
+              child: RepaintBoundary(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: const SizedBox.expand(),
+                ),
               ),
             ),
           ),

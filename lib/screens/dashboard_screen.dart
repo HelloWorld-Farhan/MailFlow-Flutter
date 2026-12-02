@@ -3474,17 +3474,12 @@ class _ScheduleModalState extends State<_ScheduleModal>
   }
 
   @override
-  void didChangeMetrics() {
-    if (mounted) setState(() {});
-  }
-
-  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       // Detach IME cleanly before backgrounding so Android never leaves a blank keyboard gap on return.
       FocusManager.instance.primaryFocus?.unfocus();
       SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-      if (state == AppLifecycleState.paused && !_savedOrSubmitted) {
+      if (state == AppLifecycleState.paused && !_savedOrSubmitted && widget.isDraft) {
         unawaited(_autoSaveDraftIfNeeded());
       }
     } else if (state == AppLifecycleState.resumed) {
@@ -3494,7 +3489,6 @@ class _ScheduleModalState extends State<_ScheduleModal>
           FocusManager.instance.primaryFocus?.unfocus();
           SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
         }
-        setState(() {});
       });
     }
   }
@@ -4153,9 +4147,21 @@ class _ScheduleModalState extends State<_ScheduleModal>
     widget.onDraftChanged?.call();
   }
 
+  bool get _hasActiveWarning =>
+      _isSenderErr ||
+      _isRecipientErr ||
+      _isDateErr ||
+      _isScheduleNameErr ||
+      _isSubjectErr ||
+      _isBodyErr ||
+      _isScheduleNameDuplicate ||
+      _dateQuotaFull ||
+      (_currentSenderUsage >= 50 && _dateController.text.trim() == DateHelpers.todayDmy());
+
   Future<void> _autoSaveDraftIfNeeded() async {
     if (_savedOrSubmitted) return;
-    if (widget.editEmail != null && !widget.isDraft) return;
+    // Never create a draft while making a new schedule or when any warning is active.
+    if (widget.editEmail == null || !widget.isDraft || _hasActiveWarning) return;
     final sender = _senderController.text.trim();
     final name = _scheduleNameController.text.trim();
     if (name.isNotEmpty &&
@@ -4212,16 +4218,15 @@ class _ScheduleModalState extends State<_ScheduleModal>
   Widget build(BuildContext context) {
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop && !_savedOrSubmitted) {
+        if (didPop && !_savedOrSubmitted && widget.isDraft && !_hasActiveWarning) {
           unawaited(_autoSaveDraftIfNeeded());
         }
       },
-      child: GestureDetector(
+      child: RepaintBoundary(
+        child: GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
       behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOut,
+      child: Container(
       decoration: BoxDecoration(
         color: AppTheme.cardBg(context),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -5567,6 +5572,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       ),
       ), // closes GestureDetector child: Container
       ), // closes GestureDetector
+      ), // closes RepaintBoundary
     ); // closes PopScope
   }
 }
