@@ -261,7 +261,7 @@ jobs:
   publish-release:
     name: Publish All Binaries to GitHub Release
     needs: [build-android, build-windows, build-macos, build-ios]
-    if: ${{ needs.build-android.result == 'success' }}
+    if: ${{ always() && needs.build-android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
