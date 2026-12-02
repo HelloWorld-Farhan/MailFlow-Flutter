@@ -86,6 +86,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.addObserver(this);
     _pendingLaunchCampaignId = NotificationService.consumeInitialCampaignId();
     _notifTapSub = NotificationService.onNotificationTap.listen(_openCampaignById);
+    if (BackendService.cachedCampaigns != null) {
+      _history = List<ScheduledEmail>.from(BackendService.cachedCampaigns!);
+      _totalDailySent = (BackendService.cachedDailyLimits ?? const <String, int>{})
+          .values
+          .fold<int>(0, (s, v) => s + v);
+      _isLoading = false;
+    } else {
+      unawaited(_seedFromDiskCache());
+    }
     _checkPermissions();
     _loadDrafts();
     _loadHistory();
@@ -117,12 +126,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   void _onSecondTick() {
     if (!mounted || _history.isEmpty) return;
     final now = DateTime.now();
-    final activeList = _history.where((e) => SendNotificationMonitor.isActiveStatus(e.status)).toList();
     bool hasLiveWork = false;
     bool shouldDispatch = false;
 
     for (final item in _history) {
-      if (SendNotificationMonitor.isActiveStatus(item.status)) {
+      if (SendNotificationMonitor.isActiveStatus(item.status) &&
+          !SendNotificationMonitor.isWaitingNextDay(item)) {
         hasLiveWork = true;
         final nextAt = item.nextSendAt;
         final nextSec = nextAt != null ? nextAt.difference(now).inSeconds : null;
@@ -149,10 +158,6 @@ class _DashboardScreenState extends State<DashboardScreen>
           }
         }
       }
-    }
-
-    if (activeList.isNotEmpty) {
-      NotificationService.showConsolidatedActiveNotification(activeList);
     }
 
     if (hasLiveWork) {
@@ -421,6 +426,20 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
     if (confirm != true) return;
     await _loadDrafts();
+  }
+
+  Future<void> _seedFromDiskCache() async {
+    await BackendService.warmCacheFromDisk();
+    if (!mounted || !_isLoading) return;
+    if (BackendService.cachedCampaigns != null) {
+      setState(() {
+        _history = List<ScheduledEmail>.from(BackendService.cachedCampaigns!);
+        _totalDailySent = (BackendService.cachedDailyLimits ?? const <String, int>{})
+            .values
+            .fold<int>(0, (s, v) => s + v);
+        _isLoading = false;
+      });
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -1639,27 +1658,112 @@ class _EmailCard extends StatelessWidget {
                           ),
                           if (total > 1) ...[
                             const SizedBox(height: 3),
-                            Text(
-                              () {
+                            Builder(
+                              builder: (context) {
                                 final gap = item.delayMinutes;
-                                if (gap <= 0) return 'Instant burst • ~1 min total';
                                 String fmtMin(int m) => m >= 60 ? '${m ~/ 60}h ${m % 60}m' : '$m min';
-                                final totalMin = (total - 1) * gap;
-                                if (item.dailyLimit > 0 && total > item.dailyLimit) {
-                                  final day1Count = item.dailyLimit.clamp(1, total);
-                                  final day1Min = (day1Count - 1) * gap;
-                                  return '${gap}m gap • Total: ${fmtMin(totalMin)} • Day 1: ${fmtMin(day1Min)}';
+                                final totalMin = gap <= 0 ? 1 : (total - 1) * gap;
+                                final isMultiDay = item.dailyLimit > 0 && total > item.dailyLimit;
+                                final summaryText = gap <= 0
+                                    ? 'Instant burst • Total: ~1 min'
+                                    : '${gap}m gap • Total: ${fmtMin(totalMin)}';
+                                final accentColor = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+
+                                if (!isMultiDay) {
+                                  return Text(
+                                    summaryText,
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: accentColor,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  );
                                 }
-                                return '${gap}m gap • Total: ${fmtMin(totalMin)}';
-                              }(),
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+
+                                final days = BackendService.buildMultiDayPlan(item);
+                                final isTerminal = item.status == 'Success' || item.status.startsWith('Failed');
+                                int? ongoingDayNum;
+                                if (!isTerminal) {
+                                  for (final d in days) {
+                                    final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
+                                    if (doneInDay < d.items.length) {
+                                      ongoingDayNum = d.dayNumber;
+                                      break;
+                                    }
+                                  }
+                                }
+
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      summaryText,
+                                      style: TextStyle(
+                                        fontFamily: 'Inter',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: accentColor,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (days.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      SizedBox(
+                                        height: 18,
+                                        child: ListView.separated(
+                                          scrollDirection: Axis.horizontal,
+                                          physics: const BouncingScrollPhysics(),
+                                          itemCount: days.length,
+                                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                                          itemBuilder: (_, idx) {
+                                            final d = days[idx];
+                                            final dayCount = d.items.length;
+                                            final dayMin = gap <= 0 ? 1 : (dayCount - 1).clamp(0, dayCount) * gap;
+                                            final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
+                                            final isDayDone = dayCount > 0 && doneInDay >= dayCount;
+                                            final isDayOngoing = !isDayDone && d.dayNumber == ongoingDayNum;
+
+                                            final Color chipColor = isDayDone
+                                                ? AppTheme.successGreen
+                                                : (isDayOngoing ? accentColor : AppTheme.textLight);
+                                            final String chipText = isDayDone
+                                                ? '✓ Day ${d.dayNumber}: ${fmtMin(dayMin)} Done'
+                                                : (isDayOngoing
+                                                    ? '● Day ${d.dayNumber}: ${fmtMin(dayMin)} Ongoing'
+                                                    : 'Day ${d.dayNumber}: ${fmtMin(dayMin)}');
+
+                                            return Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
+                                                borderRadius: BorderRadius.circular(5),
+                                                border: Border.all(
+                                                  color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
+                                                  width: 0.7,
+                                                ),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                chipText,
+                                                style: TextStyle(
+                                                  fontFamily: 'Inter',
+                                                  fontSize: 10,
+                                                  fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
+                                                  color: chipColor,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                );
+                              },
                             ),
                           ],
                         ],

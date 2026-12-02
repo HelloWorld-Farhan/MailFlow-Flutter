@@ -41,10 +41,40 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       duration: const Duration(milliseconds: 650),
     );
     _searchCtrl.addListener(() => setState(() {}));
-    _loadLimits();
+    _seedAndRefreshLimits();
     _realtimeSub = BackendService.onDataChanged.listen((_) => _loadLimits(silent: true));
     _refreshTimer = Timer.periodic(const Duration(seconds: 12), (_) => _loadLimits(silent: true));
     _scheduleMidnightReset();
+  }
+
+  Future<void> _seedAndRefreshLimits() async {
+    if (BackendService.cachedDailyLimits != null) {
+      final todayKey = DateHelpers.todayDmy();
+      final memLimits = Map<String, int>.from(BackendService.cachedDailyLimits!);
+      final memCampaigns = BackendService.cachedCampaigns ?? const <ScheduledEmail>[];
+      final upcoming = BackendService.computeUpcomingReservedByDate(memCampaigns);
+      for (final e in (upcoming[todayKey] ?? const <String, int>{}).entries) {
+        memLimits[e.key] = (memLimits[e.key] ?? 0) + e.value;
+      }
+      _todayLimits = memLimits;
+      _history = {todayKey: memLimits};
+      _isLoading = false;
+    } else {
+      await BackendService.warmCacheFromDisk();
+      final savedHistory = await StorageService.getDailyLimitsHistory();
+      final todayKey = DateHelpers.todayDmy();
+      if (mounted && _isLoading) {
+        final cachedLimits = BackendService.cachedDailyLimits ?? savedHistory[todayKey] ?? <String, int>{};
+        if (cachedLimits.isNotEmpty || savedHistory.isNotEmpty) {
+          setState(() {
+            _todayLimits = Map<String, int>.from(cachedLimits);
+            _history = savedHistory.isNotEmpty ? savedHistory : {todayKey: _todayLimits};
+            _isLoading = false;
+          });
+        }
+      }
+    }
+    await _loadLimits(silent: !_isLoading);
   }
 
   void _scheduleMidnightReset() {

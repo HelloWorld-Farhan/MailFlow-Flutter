@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -200,7 +199,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
             _sectionHeader(context, 'APPEARANCE'),
             GlassContainer(
               borderRadius: 18,
-              blurSigma: 10,
+              blurSigma: 0,
               color: AppTheme.cardBg(context),
               padding: const EdgeInsets.all(14),
               child: ValueListenableBuilder<ThemeMode>(
@@ -264,7 +263,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                   );
                 },
               ),
-            ).animate().fade(duration: 240.ms).slideY(begin: 0.04, end: 0),
+            ),
 
             const SizedBox(height: 18),
             _sectionHeader(context, 'NOTIFICATIONS & SOUND'),
@@ -307,7 +306,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                 opacity: _notifPermGranted ? 1.0 : 0.45,
                 child: GlassContainer(
                   borderRadius: 18,
-                  blurSigma: 10,
+                  blurSigma: 0,
                   color: AppTheme.cardBg(context),
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   child: Column(
@@ -365,13 +364,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                   ),
                 ),
               ),
-            ).animate().fade(duration: 280.ms, delay: 40.ms).slideY(begin: 0.04, end: 0),
+            ),
 
             const SizedBox(height: 18),
             _sectionHeader(context, 'PERMISSIONS'),
             GlassContainer(
               borderRadius: 18,
-              blurSigma: 10,
+              blurSigma: 0,
               color: AppTheme.cardBg(context),
               padding: EdgeInsets.zero,
               child: ListTile(
@@ -409,13 +408,13 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                   _refreshPermissionSummary();
                 },
               ),
-            ).animate().fade(duration: 300.ms, delay: 80.ms).slideY(begin: 0.04, end: 0),
+            ),
 
             const SizedBox(height: 18),
             _sectionHeader(context, 'SOFTWARE UPDATE & FEATURES'),
             GlassContainer(
               borderRadius: 18,
-              blurSigma: 10,
+              blurSigma: 0,
               color: AppTheme.cardBg(context),
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -488,13 +487,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                             ),
                           ),
                           const SizedBox(height: 6),
-                          HtmlWidget(
-                            UpdateDialog.formatReleaseNotesHtml(release.body),
-                            textStyle: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 12.5,
-                              color: AppTheme.textPrimary(context),
-                              height: 1.4,
+                          RepaintBoundary(
+                            child: HtmlWidget(
+                              UpdateDialog.formatReleaseNotesHtml(release.body),
+                              textStyle: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12.5,
+                                color: AppTheme.textPrimary(context),
+                                height: 1.4,
+                              ),
                             ),
                           ),
                         ],
@@ -527,7 +528,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                   ),
                 ],
               ),
-            ).animate().fade(duration: 320.ms, delay: 120.ms).slideY(begin: 0.04, end: 0),
+            ),
           ],
         ),
       ),
@@ -747,7 +748,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                         ),
                       ],
                     ),
-                  ).animate().fade(duration: 240.ms).slideY(begin: 0.04, end: 0),
+                  ),
                   const SizedBox(height: 16),
                   _permCard(
                     context,
@@ -814,7 +815,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
         onTap: onTap,
         child: GlassContainer(
           borderRadius: 18,
-          blurSigma: 10,
+          blurSigma: 0,
           color: AppTheme.cardBg(context),
           padding: const EdgeInsets.all(14),
           child: Row(
@@ -899,6 +900,6 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
           ),
         ),
       ),
-    ).animate().fade(duration: 260.ms).slideY(begin: 0.04, end: 0);
+    );
   }
 }

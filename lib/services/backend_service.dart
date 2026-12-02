@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/scheduled_email.dart';
 import '../utils/date_helpers.dart';
 import 'app_config.dart';
@@ -46,6 +47,37 @@ class BackendService {
   static final StreamController<void> _changesController =
       StreamController<void>.broadcast();
   static Stream<void> get onDataChanged => _changesController.stream;
+
+  static const String _cacheCampaignsKey = 'mailflow_cache_campaigns_v1';
+  static const String _cacheLimitsKey = 'mailflow_cache_limits_v1';
+  static List<ScheduledEmail>? cachedCampaigns;
+  static Map<String, int>? cachedDailyLimits;
+
+  /// Loads last known campaigns and daily limits from disk into memory for instant frame-0 UI.
+  static Future<void> warmCacheFromDisk() async {
+    if (cachedCampaigns != null && cachedDailyLimits != null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (cachedCampaigns == null) {
+        final raw = prefs.getString(_cacheCampaignsKey);
+        if (raw != null && raw.isNotEmpty) {
+          final list = jsonDecode(raw) as List<dynamic>;
+          cachedCampaigns = list
+              .map((e) => ScheduledEmail.fromMap(Map<String, dynamic>.from(e as Map)))
+              .toList();
+        }
+      }
+      if (cachedDailyLimits == null) {
+        final raw = prefs.getString(_cacheLimitsKey);
+        if (raw != null && raw.isNotEmpty) {
+          final map = jsonDecode(raw) as Map<String, dynamic>;
+          cachedDailyLimits = {
+            for (final entry in map.entries) entry.key: (entry.value as num).toInt(),
+          };
+        }
+      }
+    } catch (_) {}
+  }
 
   static WebSocket? _socket;
   static Timer? _heartbeatTimer;
@@ -301,7 +333,12 @@ class BackendService {
       final meta = (row as Map<String, dynamic>)['merge_meta'];
       return meta is Map && meta['deviceId']?.toString() == deviceId;
     });
-    return rows.map((row) => _mapCampaignRow(row as Map<String, dynamic>)).toList();
+    final list = rows.map((row) => _mapCampaignRow(row as Map<String, dynamic>)).toList();
+    cachedCampaigns = list;
+    unawaited(SharedPreferences.getInstance().then(
+      (p) => p.setString(_cacheCampaignsKey, jsonEncode(list.map((e) => e.toMap()).toList())),
+    ).catchError((_) => false));
+    return list;
   }
 
   /// Fetches today's (since local 12:00 AM) per-sender sent counts for senders on this device.
@@ -377,6 +414,10 @@ class BackendService {
     if (result.isNotEmpty) {
       await StorageService.saveDailyLimitsSnapshot(todayDmy, result);
     }
+    cachedDailyLimits = Map<String, int>.from(result);
+    unawaited(SharedPreferences.getInstance().then(
+      (p) => p.setString(_cacheLimitsKey, jsonEncode(result)),
+    ).catchError((_) => false));
     return result;
   }
 

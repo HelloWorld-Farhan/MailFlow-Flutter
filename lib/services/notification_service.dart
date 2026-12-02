@@ -640,21 +640,25 @@ class NotificationService {
     List<ScheduledEmail> active,
   ) async {
     if (!_isSupported) return;
+    final live = active.where((e) => !SendNotificationMonitor.isWaitingNextDay(e)).toList();
+    if (live.isEmpty || !await _canShowNotifications()) {
+      await cancelNotification(_appNotifId);
+      return;
+    }
     await initialize();
 
-    final totalSent = active.fold<int>(0, (s, e) => s + e.sentCount);
-    final totalAll = active.fold<int>(0, (s, e) => s + e.recipients.length);
-    final ratio = totalAll > 0 ? (totalSent / totalAll).clamp(0.0, 1.0) : 0.0;
+    final totalSent = live.fold<int>(0, (s, e) => s + e.sentCount);
+    final totalAll = live.fold<int>(0, (s, e) => s + e.recipients.length);
     final now = DateTime.now();
-    final lines = active.map((e) {
+    final lines = live.map((e) {
       final nextSec = e.nextSendAt?.difference(now).inSeconds;
       final maxGap = (e.delayMinutes * 60) + 120;
       final nextLabel = (nextSec != null && nextSec > 0 && nextSec <= maxGap) ? ' • Next ${nextSec}s' : '';
       return '${_labelFor(e)}: ${e.sentCount}/${e.recipients.length} sent$nextLabel';
     }).toList();
-    final title = active.length == 1
-        ? 'Sending: ${_labelFor(active.first)}'
-        : '${active.length} Schedules Sending in Parallel';
+    final title = live.length == 1
+        ? 'Sending: ${_labelFor(live.first)}'
+        : '${live.length} Schedules Sending in Parallel';
     final summary = '$totalSent / $totalAll emails sent';
 
     final details = NotificationDetails(
@@ -668,9 +672,7 @@ class NotificationService {
         onlyAlertOnce: true,
         ongoing: false,
         autoCancel: true,
-        showProgress: totalAll > 0,
-        maxProgress: totalAll > 0 ? totalAll : 1,
-        progress: totalSent,
+        showProgress: false,
         styleInformation: InboxStyleInformation(
           lines,
           contentTitle: title,
@@ -682,15 +684,7 @@ class NotificationService {
       macOS: const DarwinNotificationDetails(presentAlert: false, presentSound: false),
       windows: WindowsNotificationDetails(
         audio: WindowsNotificationAudio.silent(),
-        subtitle: '${active.length} active schedule${active.length == 1 ? '' : 's'}',
-        progressBars: [
-          WindowsProgressBar(
-            id: 'parallel_summary',
-            title: title,
-            status: summary,
-            value: ratio,
-          ),
-        ],
+        subtitle: '${live.length} active schedule${live.length == 1 ? '' : 's'}',
       ),
     );
 
@@ -699,7 +693,7 @@ class NotificationService {
       title: title,
       body: lines.join(' | '),
       notificationDetails: details,
-      payload: active.first.id,
+      payload: live.first.id,
     );
   }
 

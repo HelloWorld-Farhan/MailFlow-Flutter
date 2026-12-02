@@ -116,29 +116,31 @@ class GlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(borderRadius);
     final isDark = AppTheme.isDark(context);
+    final surface = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color ?? (isDark ? AppTheme.darkCard : Colors.white).withValues(alpha: isDark ? 0.84 : 0.78),
+        borderRadius: radius,
+        border: Border.all(
+          color: borderColor ?? AppTheme.border(context).withValues(alpha: 0.9),
+        ),
+        boxShadow: boxShadow ??
+            [
+              BoxShadow(
+                color: (isDark ? Colors.black : AppTheme.primaryBlue).withValues(alpha: isDark ? 0.25 : 0.06),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+      ),
+      child: child,
+    );
+    if (blurSigma <= 0) return surface;
     return ClipRRect(
       borderRadius: radius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: color ?? (isDark ? AppTheme.darkCard : Colors.white).withValues(alpha: isDark ? 0.84 : 0.78),
-            borderRadius: radius,
-            border: Border.all(
-              color: borderColor ?? AppTheme.border(context).withValues(alpha: 0.9),
-            ),
-            boxShadow: boxShadow ??
-                [
-                  BoxShadow(
-                    color: (isDark ? Colors.black : AppTheme.primaryBlue).withValues(alpha: isDark ? 0.25 : 0.06),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-          ),
-          child: child,
-        ),
+        child: surface,
       ),
     );
   }
