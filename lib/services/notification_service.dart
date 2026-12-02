@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -163,14 +164,21 @@ class NotificationService {
   static bool get _isApple => !kIsWeb && (Platform.isIOS || Platform.isMacOS);
   static bool get _isSupported => _isAndroid || _isWindows || _isApple;
 
-  static int _campaignNotifId(String campaignId) => 2000 + (campaignId.hashCode.abs() % 50000);
   static int _preStartAlarmId(String campaignId) => 300000 + (campaignId.hashCode.abs() % 50000);
   static int _startAlarmId(String campaignId) => 400000 + (campaignId.hashCode.abs() % 50000);
-  static const int _parallelSummaryId = 1998;
-  static const String _postedProgressKeyPref = 'notif_posted_progress_key';
-  static const String _dismissedProgressKeyPref = 'notif_dismissed_progress_key';
+  static const int _appNotifId = 1998;
   static const String _lastEventsMapPref = 'notif_last_events_map';
   static bool _clearedSummaryThisSession = false;
+
+  static Future<bool> _canShowNotifications() async {
+    if (!_isSupported) return false;
+    if (_isAndroid) {
+      try {
+        if (!(await Permission.notification.isGranted)) return false;
+      } catch (_) {}
+    }
+    return true;
+  }
 
   static Future<Map<String, String>> _loadPersistedEvents() async {
     try {
@@ -302,45 +310,157 @@ class NotificationService {
             !SendNotificationMonitor.isWaitingNextDay(e))
         .toList();
 
-    for (final ev in events) {
-      if (ev.kind == CampaignEventKind.started) {
-        if (!SendNotificationMonitor.isWaitingNextDay(ev.email)) {
-          await showSendingStartedNotification(ev.email, parallelCount: active.length);
-        }
-      } else if (ev.kind == CampaignEventKind.completed) {
-        await showSendingDoneNotification(ev.email, parallelRemaining: active.length);
-      } else if (ev.kind == CampaignEventKind.failed) {
-        await showSendingDoneNotification(
-          ev.email,
-          failed: true,
-          parallelRemaining: active.length,
-        );
-      }
+    if (!await _canShowNotifications()) {
+      await cancelNotification(_appNotifId);
+      return events;
     }
 
     await _loadPersistedEvents();
+    final newlyDoneLines = <String>[];
+    ScheduledEmail? primaryEventEmail;
+    bool primaryFailed = false;
+    bool hasStartedEvent = false;
+
+    for (final ev in events) {
+      if (ev.kind == CampaignEventKind.started) {
+        if (!SendNotificationMonitor.isWaitingNextDay(ev.email) &&
+            _lastNotifiedEventById[ev.email.id] != 'started') {
+          await _savePersistedEvent(ev.email.id, 'started');
+          await cancelExactCampaignAlarms(ev.email.id);
+          hasStartedEvent = true;
+          primaryEventEmail ??= ev.email;
+        }
+      } else if (ev.kind == CampaignEventKind.completed || ev.kind == CampaignEventKind.failed) {
+        final failed = ev.kind == CampaignEventKind.failed;
+        final key = failed ? 'failed:${ev.email.status}' : 'completed';
+        if (_lastNotifiedEventById[ev.email.id] != key) {
+          await _savePersistedEvent(ev.email.id, key);
+          await cancelExactCampaignAlarms(ev.email.id);
+          newlyDoneLines.add('✓ ${_labelFor(ev.email)}: ${failed ? 'Failed' : 'Completed (${ev.email.sentCount}/${ev.email.recipients.length})'}');
+          primaryEventEmail = ev.email;
+          primaryFailed = failed;
+        }
+      }
+    }
+
     for (final e in emails) {
       if (SendNotificationMonitor.isWaitingNextDay(e) && e.sentCount > 0) {
         final dayKey = 'day_done:${e.id}:${e.sentCount}';
         if (_lastNotifiedEventById[e.id] != dayKey) {
           await _savePersistedEvent(e.id, dayKey);
-          await showDayBatchCompletedNotification(e);
+          newlyDoneLines.add('✓ ${_labelFor(e)}: Day Batch Done (${e.sentCount}/${e.recipients.length})');
+          primaryEventEmail ??= e;
         }
       }
     }
 
-    // Always cancel any legacy consolidated progress notification so Android never keeps a sticky progress bar.
-    if (!_clearedSummaryThisSession) {
+    if (newlyDoneLines.isNotEmpty) {
+      _clearedSummaryThisSession = false;
+      await _showSingleConsolidatedNotification(
+        active: active,
+        completedLines: newlyDoneLines,
+        primaryEmail: primaryEventEmail!,
+        isTerminalOrBatchDone: true,
+        failed: primaryFailed,
+      );
+    } else if (hasStartedEvent && active.isNotEmpty) {
+      _clearedSummaryThisSession = false;
+      await _showSingleConsolidatedNotification(
+        active: active,
+        completedLines: const [],
+        primaryEmail: primaryEventEmail ?? active.first,
+        isTerminalOrBatchDone: false,
+      );
+    } else if (active.isEmpty && !_clearedSummaryThisSession) {
       _clearedSummaryThisSession = true;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(_postedProgressKeyPref);
-        await prefs.remove(_dismissedProgressKeyPref);
-      } catch (_) {}
-      await cancelNotification(_parallelSummaryId);
+      await cancelNotification(_appNotifId);
     }
 
     return events;
+  }
+
+  static Future<void> _showSingleConsolidatedNotification({
+    required List<ScheduledEmail> active,
+    required List<String> completedLines,
+    required ScheduledEmail primaryEmail,
+    required bool isTerminalOrBatchDone,
+    bool failed = false,
+  }) async {
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
+    await initialize();
+
+    final lines = <String>[
+      ...completedLines,
+      for (final e in active)
+        '▸ ${_labelFor(e)}: ${e.sentCount}/${e.recipients.length} sending',
+    ];
+
+    final String title;
+    final String body;
+    if (completedLines.isNotEmpty && active.isNotEmpty) {
+      title = 'MailFlow: ${active.length} Running • ${completedLines.length} Done';
+      body = lines.join(' | ');
+    } else if (completedLines.isNotEmpty) {
+      final name = _labelFor(primaryEmail);
+      title = failed
+          ? 'Failed: $name'
+          : (SendNotificationMonitor.isWaitingNextDay(primaryEmail)
+              ? 'Day Batch Completed: $name'
+              : 'Done: $name');
+      body = completedLines.first.replaceFirst('✓ ', '');
+    } else {
+      final name = _labelFor(primaryEmail);
+      title = active.length == 1
+          ? 'Sending Started: $name'
+          : '${active.length} Schedules Sending';
+      body = lines.join(' | ');
+    }
+
+    final channelBase = isTerminalOrBatchDone ? 'mailflow_sending_done_v2' : 'mailflow_sending_start_v2';
+    final channelName = isTerminalOrBatchDone ? 'Mail Sending Completed' : 'Mail Sending Started';
+
+    final details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId(channelBase, prefs.sound ? prefs.soundUri : null),
+        channelName,
+        channelDescription: 'Single consolidated MailFlow campaign notification',
+        importance: Importance.high,
+        priority: Priority.high,
+        playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
+        enableVibration: prefs.vibration,
+        ongoing: false,
+        autoCancel: true,
+        showProgress: false,
+        styleInformation: lines.length > 1
+            ? InboxStyleInformation(lines, contentTitle: title, summaryText: 'MailFlow')
+            : null,
+        color: _notifAccentColor,
+      ),
+      iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
+      macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
+      windows: WindowsNotificationDetails(
+        audio: prefs.sound
+            ? WindowsNotificationAudio.preset(
+                sound: isTerminalOrBatchDone
+                    ? WindowsNotificationSound.defaultSound
+                    : WindowsNotificationSound.mail,
+              )
+            : WindowsNotificationAudio.silent(),
+        subtitle: primaryEmail.senderEmail,
+      ),
+    );
+
+    await _notificationsPlugin.show(
+      id: _appNotifId,
+      title: title,
+      body: body,
+      notificationDetails: details,
+      payload: primaryEmail.id,
+    );
   }
 
   /// Fires 60s before a scheduled campaign starts and updates silently each second
@@ -389,7 +509,7 @@ class NotificationService {
     );
 
     await _notificationsPlugin.show(
-      id: _parallelSummaryId,
+      id: _appNotifId,
       title: 'Starting Soon: $name (${secondsLeft}s)',
       body: 'Starts in ${secondsLeft}s • $total recipient${total == 1 ? '' : 's'}',
       notificationDetails: details,
@@ -507,7 +627,7 @@ class NotificationService {
 
     await cancelExactCampaignAlarms(email.id);
     await _notificationsPlugin.show(
-      id: _campaignNotifId(email.id),
+      id: _appNotifId,
       title: 'Sending Started: $name',
       body: 'Dispatching $total recipient${total == 1 ? '' : 's'}$parallelNote',
       notificationDetails: details,
@@ -575,7 +695,7 @@ class NotificationService {
     );
 
     await _notificationsPlugin.show(
-      id: _parallelSummaryId,
+      id: _appNotifId,
       title: title,
       body: lines.join(' | '),
       notificationDetails: details,
@@ -633,7 +753,7 @@ class NotificationService {
 
     await cancelExactCampaignAlarms(email.id);
     await _notificationsPlugin.show(
-      id: _campaignNotifId(email.id),
+      id: _appNotifId,
       title: failed ? 'Failed: $name' : 'Done: $name',
       body: failed
           ? '${email.status}$stillRunning'
@@ -653,8 +773,7 @@ class NotificationService {
     final prefs = await _loadNotifPrefs();
     if (!prefs.alerts) return;
     await initialize();
-    await cancelNotification(_parallelSummaryId);
-    await cancelNotification(_campaignNotifId(email.id));
+    await cancelNotification(_appNotifId);
     final name = _labelFor(email);
     final nextStr = email.nextSendAt != null
         ? 'Next batch: ${email.nextSendAt!.day.toString().padLeft(2, '0')}/${email.nextSendAt!.month.toString().padLeft(2, '0')} '
@@ -682,7 +801,7 @@ class NotificationService {
       macOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
     );
     await _notificationsPlugin.show(
-      id: _campaignNotifId(email.id),
+      id: _appNotifId,
       title: 'Day Batch Completed: $name',
       body: '${email.sentCount}/${email.recipients.length} sent • $nextStr',
       notificationDetails: details,
@@ -700,31 +819,37 @@ class NotificationService {
     required String newVersion,
     String? body,
   }) async {
-    if (!_isSupported) return;
+    if (!await _canShowNotifications()) return;
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await initialize();
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_updates',
+        _channelId('mailflow_updates_v2', prefs.sound ? prefs.soundUri : null),
         'Software Updates',
         channelDescription: 'Notifications for new MailFlow versions and updates',
         importance: Importance.max,
         priority: Priority.high,
-        playSound: true,
-        enableVibration: true,
+        playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
+        enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
+        showProgress: false,
         color: _notifAccentColor,
       ),
-      iOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
-      macOS: const DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
+      iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
+      macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
       windows: WindowsNotificationDetails(
-        audio: WindowsNotificationAudio.preset(sound: WindowsNotificationSound.defaultSound),
+        audio: prefs.sound ? WindowsNotificationAudio.preset(sound: WindowsNotificationSound.defaultSound) : WindowsNotificationAudio.silent(),
       ),
     );
 
     await _notificationsPlugin.show(
-      id: 1001,
+      id: _appNotifId,
       title: 'MailFlow Update Available (v$newVersion)',
       body: body ?? 'A new update is ready! Tap to download and install.',
       notificationDetails: details,
@@ -732,31 +857,29 @@ class NotificationService {
     );
   }
 
-  /// Shows or updates a real-time ongoing progress notification while an update downloads.
+  /// Shows or updates a swipe-removable progress notification while an update downloads.
   static Future<void> showUpdateDownloadProgress({
     required String version,
     required int progressPct,
     required String subtitle,
     bool indeterminate = false,
   }) async {
-    if (!_isSupported) return;
+    if (!await _canShowNotifications()) return;
     await initialize();
 
     final pct = progressPct.clamp(0, 100);
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_update_download',
+        'mailflow_update_download_v2',
         'Update Downloads',
         channelDescription: 'Real-time progress while downloading MailFlow updates',
         importance: Importance.low,
         priority: Priority.low,
         playSound: false,
         onlyAlertOnce: true,
-        ongoing: true,
-        showProgress: true,
-        indeterminate: indeterminate,
-        maxProgress: 100,
-        progress: pct,
+        ongoing: false,
+        autoCancel: true,
+        showProgress: false,
       ),
       iOS: const DarwinNotificationDetails(presentAlert: false, presentSound: false),
       macOS: const DarwinNotificationDetails(presentAlert: false, presentSound: false),
@@ -774,7 +897,7 @@ class NotificationService {
     );
 
     await _notificationsPlugin.show(
-      id: 1002,
+      id: _appNotifId,
       title: 'Downloading MailFlow v$version ($pct%)',
       body: subtitle,
       notificationDetails: details,
@@ -784,25 +907,32 @@ class NotificationService {
 
   /// Replaces the progress notification with a ready-to-install alert.
   static Future<void> showUpdateDownloadComplete(String version) async {
-    if (!_isSupported) return;
+    if (!await _canShowNotifications()) return;
+    final prefs = await _loadNotifPrefs();
     await initialize();
-    await cancelNotification(1002);
 
-    const details = NotificationDetails(
+    final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_updates',
+        _channelId('mailflow_updates_v2', prefs.sound ? prefs.soundUri : null),
         'Software Updates',
         channelDescription: 'Notifications for new MailFlow versions and updates',
         importance: Importance.max,
         priority: Priority.high,
-        playSound: true,
+        playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
+        enableVibration: prefs.vibration,
+        ongoing: false,
+        autoCancel: true,
+        showProgress: false,
       ),
-      iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
-      macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: true),
+      iOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
+      macOS: DarwinNotificationDetails(presentAlert: true, presentBanner: true, presentSound: prefs.sound),
     );
 
     await _notificationsPlugin.show(
-      id: 1002,
+      id: _appNotifId,
       title: 'MailFlow v$version Downloaded',
       body: 'Tap to complete installation.',
       notificationDetails: details,
@@ -812,22 +942,24 @@ class NotificationService {
 
   /// Replaces the progress notification with an error alert if download fails.
   static Future<void> showUpdateDownloadFailed(String message) async {
-    if (!_isSupported) return;
+    if (!await _canShowNotifications()) return;
     await initialize();
-    await cancelNotification(1002);
 
     const details = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_updates',
+        'mailflow_updates_v2',
         'Software Updates',
         channelDescription: 'Notifications for new MailFlow versions and updates',
         importance: Importance.high,
         priority: Priority.high,
+        ongoing: false,
+        autoCancel: true,
+        showProgress: false,
       ),
     );
 
     await _notificationsPlugin.show(
-      id: 1002,
+      id: _appNotifId,
       title: 'Update Download Failed',
       body: message,
       notificationDetails: details,

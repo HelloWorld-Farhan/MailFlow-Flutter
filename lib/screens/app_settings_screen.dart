@@ -31,6 +31,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   String _version = '';
   int _grantedPerms = 0;
   int _totalPerms = 4;
+  bool _notifPermGranted = true;
   bool _checkingUpdate = false;
   UpdateCheckResult? _updateResult;
 
@@ -152,6 +153,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
     ]);
     if (!mounted) return;
     setState(() {
+      _notifPermGranted = results[0];
       _totalPerms = results.length;
       _grantedPerms = results.where((g) => g).length;
     });
@@ -266,63 +268,102 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
 
             const SizedBox(height: 18),
             _sectionHeader(context, 'NOTIFICATIONS & SOUND'),
-            GlassContainer(
-              borderRadius: 18,
-              blurSigma: 10,
-              color: AppTheme.cardBg(context),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: Column(
-                children: [
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: Icon(Icons.notifications_active_outlined, color: accent, size: 20),
-                    title: Text('Campaign Alerts', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
-                    subtitle: Text('Start, daily batch & completion alerts', style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context))),
-                    value: _alertsEnabled,
-                    activeThumbColor: accent,
-                    onChanged: (v) => _setPref(NotificationService.prefAlertsKey, v, () => _alertsEnabled = v),
-                  ),
-                  Divider(height: 1, color: AppTheme.border(context)),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: Icon(Icons.volume_up_rounded, color: accent, size: 20),
-                    title: Text('Notification Sound', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
-                    subtitle: Text('Play sound when mail starts or finishes', style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context))),
-                    value: _soundEnabled,
-                    activeThumbColor: accent,
-                    onChanged: (v) => _setPref(NotificationService.prefSoundKey, v, () => _soundEnabled = v),
-                  ),
-                  Divider(height: 1, color: AppTheme.border(context)),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.music_note_rounded, color: accent, size: 20),
-                    title: Text('Alert Tone', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
-                    subtitle: Text(_soundName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: accent, fontWeight: FontWeight.w600)),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_soundUri != null && _soundUri!.isNotEmpty)
-                          IconButton(
-                            tooltip: 'Reset to default',
-                            icon: Icon(Icons.restart_alt_rounded, size: 18, color: AppTheme.textSecondary(context)),
-                            onPressed: _resetDefaultSound,
-                          ),
-                        Icon(Icons.chevron_right_rounded, color: AppTheme.textSecondary(context)),
-                      ],
+            if (!_notifPermGranted)
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.errorRed.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.notifications_off_rounded, color: AppTheme.errorRed, size: 20),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Notifications permission is OFF — all alerts & sounds are blocked.',
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.errorRed),
+                      ),
                     ),
-                    onTap: _pickNotificationSound,
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () async {
+                        try {
+                          await _nativeSettingsChannel.invokeMethod('openPermissionSettings', {'type': 'notifications'});
+                        } catch (_) {
+                          await openAppSettings();
+                        }
+                      },
+                      child: const Text('Enable', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ),
+            IgnorePointer(
+              ignoring: !_notifPermGranted,
+              child: Opacity(
+                opacity: _notifPermGranted ? 1.0 : 0.45,
+                child: GlassContainer(
+                  borderRadius: 18,
+                  blurSigma: 10,
+                  color: AppTheme.cardBg(context),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  child: Column(
+                    children: [
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: Icon(Icons.notifications_active_outlined, color: accent, size: 20),
+                        title: Text('Campaign Alerts', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
+                        subtitle: Text(_notifPermGranted ? 'Start, daily batch & completion alerts' : 'Blocked — enable Notifications permission', style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context))),
+                        value: _notifPermGranted && _alertsEnabled,
+                        activeThumbColor: accent,
+                        onChanged: (v) => _setPref(NotificationService.prefAlertsKey, v, () => _alertsEnabled = v),
+                      ),
+                      Divider(height: 1, color: AppTheme.border(context)),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: Icon(Icons.volume_up_rounded, color: accent, size: 20),
+                        title: Text('Notification Sound', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
+                        subtitle: Text(_notifPermGranted ? 'Play sound when mail starts or finishes' : 'Blocked — enable Notifications permission', style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context))),
+                        value: _notifPermGranted && _soundEnabled,
+                        activeThumbColor: accent,
+                        onChanged: (v) => _setPref(NotificationService.prefSoundKey, v, () => _soundEnabled = v),
+                      ),
+                      Divider(height: 1, color: AppTheme.border(context)),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.music_note_rounded, color: accent, size: 20),
+                        title: Text('Alert Tone', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
+                        subtitle: Text(_soundName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: accent, fontWeight: FontWeight.w600)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_soundUri != null && _soundUri!.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Reset to default',
+                                icon: Icon(Icons.restart_alt_rounded, size: 18, color: AppTheme.textSecondary(context)),
+                                onPressed: _resetDefaultSound,
+                              ),
+                            Icon(Icons.chevron_right_rounded, color: AppTheme.textSecondary(context)),
+                          ],
+                        ),
+                        onTap: _pickNotificationSound,
+                      ),
+                      Divider(height: 1, color: AppTheme.border(context)),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        secondary: Icon(Icons.vibration_rounded, color: accent, size: 20),
+                        title: Text('Vibration', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
+                        subtitle: Text('Vibrate on important schedule alerts', style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context))),
+                        value: _notifPermGranted && _vibrationEnabled,
+                        activeThumbColor: accent,
+                        onChanged: (v) => _setPref(NotificationService.prefVibrationKey, v, () => _vibrationEnabled = v),
+                      ),
+                    ],
                   ),
-                  Divider(height: 1, color: AppTheme.border(context)),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: Icon(Icons.vibration_rounded, color: accent, size: 20),
-                    title: Text('Vibration', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600, fontSize: 14, color: AppTheme.textPrimary(context))),
-                    subtitle: Text('Vibrate on important schedule alerts', style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(context))),
-                    value: _vibrationEnabled,
-                    activeThumbColor: accent,
-                    onChanged: (v) => _setPref(NotificationService.prefVibrationKey, v, () => _vibrationEnabled = v),
-                  ),
-                ],
+                ),
               ),
             ).animate().fade(duration: 280.ms, delay: 40.ms).slideY(begin: 0.04, end: 0),
 
@@ -610,13 +651,20 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
 
   Future<void> _requestOrRedirect(Permission perm, String nativeType) async {
     if (kIsWeb || !Platform.isAndroid) return;
-    final status = await perm.request();
-    if (!status.isGranted) {
-      try {
+    try {
+      final alreadyGranted = await perm.isGranted;
+      if (alreadyGranted) {
         await _nativeSettingsChannel.invokeMethod('openPermissionSettings', {'type': nativeType});
-      } catch (_) {
-        await openAppSettings();
+      } else {
+        final status = await perm.request();
+        if (!status.isGranted) {
+          await _nativeSettingsChannel.invokeMethod('openPermissionSettings', {'type': nativeType});
+        }
       }
+    } catch (_) {
+      try {
+        await openAppSettings();
+      } catch (_) {}
     }
     await _checkAll();
   }
