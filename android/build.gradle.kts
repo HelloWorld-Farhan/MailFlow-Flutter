@@ -1,8 +1,13 @@
 allprojects {
     repositories {
+        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
         google()
         maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2") }
-        mavenCentral()
+        mavenCentral {
+            content {
+                excludeGroupByRegex("io\\.flutter.*")
+            }
+        }
     }
 }
 
