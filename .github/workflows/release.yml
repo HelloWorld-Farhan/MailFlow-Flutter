@@ -212,6 +212,7 @@ jobs:
   build-ios:
     name: Build iOS IPA
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -221,6 +222,16 @@ jobs:
         with:
           channel: 'stable'
           cache: true
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-pods-${{ hashFiles('pubspec.lock', 'ios/Podfile') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
 
       - name: Install Dependencies
         run: flutter pub get
@@ -250,6 +261,7 @@ jobs:
   publish-release:
     name: Publish All Binaries to GitHub Release
     needs: [build-android, build-windows, build-macos, build-ios]
+    if: ${{ needs.build-android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -266,20 +278,16 @@ jobs:
             echo ""
             COMMITS=""
             if [ -n "$PREV_TAG" ]; then
-              COMMITS=$(git log "${PREV_TAG}..${CURRENT_TAG}" --no-merges --pretty=format:"- %s (%h)" | head -n 25 || true)
+              COMMITS=$(git log "${PREV_TAG}..${CURRENT_TAG}" --no-merges --pretty=format:"- %s" | head -n 25 || true)
             fi
             LINE_COUNT=$(printf '%s\n' "$COMMITS" | grep -c '^-' || true)
             if [ "$LINE_COUNT" -le 2 ]; then
-              COMMITS=$(git log "$CURRENT_TAG" -n 8 --no-merges --pretty=format:"- %s (%h)" || true)
+              COMMITS=$(git log "$CURRENT_TAG" -n 8 --no-merges --pretty=format:"- %s" || true)
             fi
             if [ -n "$COMMITS" ]; then
               echo "$COMMITS"
             else
               echo "- Maintenance release and stability improvements"
-            fi
-            echo ""
-            if [ -n "$PREV_TAG" ]; then
-              echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${CURRENT_TAG}"
             fi
           } > release_notes.md
           cat release_notes.md
@@ -291,18 +299,21 @@ jobs:
           path: release-assets
 
       - name: Download Windows EXE
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: windows-artifact
           path: release-assets
 
       - name: Download macOS DMG
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: macos-artifact
           path: release-assets
 
       - name: Download iOS IPA
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: ios-artifact
@@ -318,11 +329,7 @@ jobs:
           make_latest: true
           generate_release_notes: false
           body_path: release_notes.md
-          files: |
-            release-assets/MailFlow-Android.apk
-            release-assets/MailFlow-Windows-Setup.exe
-            release-assets/MailFlow-macOS.dmg
-            release-assets/MailFlow-iOS.ipa
+          files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
