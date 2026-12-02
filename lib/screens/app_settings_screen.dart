@@ -9,7 +9,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/backend_service.dart';
 import '../services/notification_service.dart';
-import '../services/storage_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_widgets.dart';
@@ -534,6 +533,19 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                 onTap: _showFeedbackDialog,
               ),
             ),
+
+            const SizedBox(height: 26),
+            Center(
+              child: Text(
+                '© ${DateTime.now().year} MailFlow. All rights reserved.',
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: AppTheme.textSecondary(context).withValues(alpha: 0.8),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -738,12 +750,12 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   }
 
   Future<void> _showFeedbackDialog() async {
-    final savedSenders = await StorageService.getSenderEmails();
     if (!mounted) return;
     final nameCtrl = TextEditingController();
-    final emailCtrl = TextEditingController(text: savedSenders.isNotEmpty ? savedSenders.first : '');
+    final emailCtrl = TextEditingController();
+    final customTopicCtrl = TextEditingController();
     final msgCtrl = TextEditingController();
-    final categories = ['New Feature', 'UI / Design', 'Bug Fix', 'Performance', 'Templates', 'Other'];
+    final categories = ['New Feature', 'UI / Design', 'Bug Fix', 'Performance', 'Templates', 'Custom'];
     String selectedCategory = categories.first;
     int rating = 5;
     bool sending = false;
@@ -847,6 +859,20 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                             ),
                         ],
                       ),
+                      if (selectedCategory == 'Custom') ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: customTopicCtrl,
+                          textCapitalization: TextCapitalization.words,
+                          decoration: InputDecoration(
+                            labelText: 'Custom Update Name',
+                            hintText: 'e.g. Dark Mode Charts, Resume Link...',
+                            filled: true,
+                            fillColor: AppTheme.inputBg(ctx),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -903,8 +929,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                                   final name = nameCtrl.text.trim();
                                   final email = emailCtrl.text.trim();
                                   final msg = msgCtrl.text.trim();
+                                  final topic = selectedCategory == 'Custom'
+                                      ? customTopicCtrl.text.trim()
+                                      : selectedCategory;
                                   if (name.isEmpty || !email.contains('@') || msg.isEmpty) {
                                     setDialogState(() => errorText = 'Please enter your name, a valid email ID, and feedback details.');
+                                    return;
+                                  }
+                                  if (selectedCategory == 'Custom' && topic.isEmpty) {
+                                    setDialogState(() => errorText = 'Please enter a custom update name.');
                                     return;
                                   }
                                   setDialogState(() {
@@ -915,10 +948,10 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                                     await BackendService.submitFeedback(
                                       userName: name,
                                       userEmail: email,
-                                      category: selectedCategory,
+                                      category: topic,
                                       message: msg,
                                       rating: rating,
-                                      appVersion: _version.isNotEmpty ? _version : '4.0.0',
+                                      appVersion: _version.isNotEmpty ? _version : '4.0.1',
                                       deviceInfo: Platform.operatingSystem,
                                     );
                                     if (!ctx.mounted) return;
