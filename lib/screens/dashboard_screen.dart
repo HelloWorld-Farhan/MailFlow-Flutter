@@ -2649,26 +2649,48 @@ class _MultiDayChipsStrip extends StatefulWidget {
 
 class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
   late final ScrollController _ctrl;
-  static const double _approxChipExtent = 136.0;
+  final GlobalKey _viewportKey = GlobalKey();
+  late List<GlobalKey> _chipKeys;
   bool _canScrollLeft = false;
   bool _canScrollRight = false;
   Timer? _snapBackTimer;
 
   double _targetOffset() {
+    if (!_ctrl.hasClients) return 0;
+    final maxExtent = _ctrl.position.maxScrollExtent;
     if (widget.ongoingDayNum == null) return 0;
     final idx = widget.days.indexWhere((d) => d.dayNumber == widget.ongoingDayNum);
-    final leadIdx = (idx - 1).clamp(0, widget.days.length - 1);
-    return leadIdx * _approxChipExtent;
+    if (idx < 0 || idx >= _chipKeys.length) return 0;
+    final chipCtx = _chipKeys[idx].currentContext;
+    final viewportCtx = _viewportKey.currentContext;
+    final chipBox = chipCtx?.findRenderObject() as RenderBox?;
+    final viewportBox = viewportCtx?.findRenderObject() as RenderBox?;
+    if (chipBox == null || viewportBox == null || !chipBox.hasSize || !viewportBox.hasSize) {
+      return 0;
+    }
+    final chipCenterInScroll = chipBox.localToGlobal(Offset.zero, ancestor: viewportBox).dx +
+        _ctrl.offset +
+        chipBox.size.width / 2;
+    return (chipCenterInScroll - viewportBox.size.width / 2).clamp(0.0, maxExtent);
+  }
+
+  void _centerOngoingChip({bool animate = true}) {
+    if (!mounted || !_ctrl.hasClients) return;
+    final target = _targetOffset();
+    if (animate) {
+      if ((_ctrl.offset - target).abs() > 4) {
+        _ctrl.animateTo(target, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic);
+      }
+    } else {
+      _ctrl.jumpTo(target);
+    }
+    _updateScrollIndicators();
   }
 
   void _scheduleSnapBack() {
     _snapBackTimer?.cancel();
     _snapBackTimer = Timer(const Duration(milliseconds: 2500), () {
-      if (!mounted || !_ctrl.hasClients) return;
-      final target = _targetOffset().clamp(0.0, _ctrl.position.maxScrollExtent);
-      if ((_ctrl.offset - target).abs() > 6) {
-        _ctrl.animateTo(target, duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic);
-      }
+      _centerOngoingChip(animate: true);
     });
   }
 
@@ -2695,23 +2717,23 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
   @override
   void initState() {
     super.initState();
-    _ctrl = ScrollController(initialScrollOffset: _targetOffset());
+    _chipKeys = List.generate(widget.days.length, (_) => GlobalKey());
+    _ctrl = ScrollController();
     _ctrl.addListener(_updateScrollIndicators);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerOngoingChip(animate: false));
   }
 
   @override
   void didUpdateWidget(covariant _MultiDayChipsStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ongoingDayNum != widget.ongoingDayNum && _ctrl.hasClients) {
-      final max = _ctrl.position.maxScrollExtent;
-      _ctrl.animateTo(
-        _targetOffset().clamp(0.0, max),
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+    if (oldWidget.days.length != widget.days.length) {
+      _chipKeys = List.generate(widget.days.length, (_) => GlobalKey());
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
+    if (oldWidget.ongoingDayNum != widget.ongoingDayNum || oldWidget.days.length != widget.days.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _centerOngoingChip(animate: true));
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
+    }
   }
 
   @override
@@ -2737,6 +2759,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
               ),
             ),
           Expanded(
+            key: _viewportKey,
             child: NotificationListener<ScrollNotification>(
               onNotification: (n) {
                 if (n is ScrollStartNotification && n.dragDetails != null) {
@@ -2746,55 +2769,62 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
                 }
                 return false;
               },
-              child: ListView.separated(
+              child: SingleChildScrollView(
                 controller: _ctrl,
                 scrollDirection: Axis.horizontal,
                 physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-                itemCount: widget.days.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (_, idx) {
-                final d = widget.days[idx];
-                final dayCount = d.items.length;
-                final dayMin = widget.gap <= 0 ? 1 : (dayCount - 1).clamp(0, dayCount) * widget.gap;
-                final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
-                final isDayDone = dayCount > 0 && doneInDay >= dayCount;
-                final isDayOngoing = !isDayDone && d.dayNumber == widget.ongoingDayNum;
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (int idx = 0; idx < widget.days.length; idx++) ...[
+                      if (idx > 0) const SizedBox(width: 6),
+                      () {
+                        final d = widget.days[idx];
+                        final dayCount = d.items.length;
+                        final dayMin = widget.gap <= 0 ? 1 : (dayCount - 1).clamp(0, dayCount) * widget.gap;
+                        final doneInDay = d.items.where((i) => i.status == 'sent' || i.status == 'failed').length;
+                        final isDayDone = dayCount > 0 && doneInDay >= dayCount;
+                        final isDayOngoing = !isDayDone && d.dayNumber == widget.ongoingDayNum;
 
-                final Color chipColor = isDayDone
-                    ? AppTheme.successGreen
-                    : (isDayOngoing ? widget.accentColor : AppTheme.textLight);
-                final String chipText = isDayDone
-                    ? '✓ Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Done'
-                    : (isDayOngoing
-                        ? '● Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Ongoing'
-                        : 'Day ${d.dayNumber}: ${widget.fmtMin(dayMin)}');
+                        final Color chipColor = isDayDone
+                            ? AppTheme.successGreen
+                            : (isDayOngoing ? widget.accentColor : AppTheme.textLight);
+                        final String chipText = isDayDone
+                            ? '✓ Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Done'
+                            : (isDayOngoing
+                                ? '● Day ${d.dayNumber}: ${widget.fmtMin(dayMin)} Ongoing'
+                                : 'Day ${d.dayNumber}: ${widget.fmtMin(dayMin)}');
 
-                return GestureDetector(
-                  onTap: widget.onTapDay != null ? () => widget.onTapDay!(d.dayNumber) : null,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
-                        width: 0.7,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      chipText,
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 10,
-                        fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
-                        color: chipColor,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
+                        return GestureDetector(
+                          key: _chipKeys[idx],
+                          onTap: widget.onTapDay != null ? () => widget.onTapDay!(d.dayNumber) : null,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.12 : 0.07),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: chipColor.withValues(alpha: isDayDone || isDayOngoing ? 0.35 : 0.18),
+                                width: 0.7,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              chipText,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10,
+                                fontWeight: isDayDone || isDayOngoing ? FontWeight.w700 : FontWeight.w500,
+                                color: chipColor,
+                              ),
+                            ),
+                          ),
+                        );
+                      }(),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
           if (_canScrollRight)

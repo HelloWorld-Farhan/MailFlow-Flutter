@@ -121,54 +121,30 @@ class GlassContainer extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(borderRadius);
     final isDark = AppTheme.isDark(context);
-    final isGlass = AppTheme.isLiquidGlass(context);
-    final accent = AppTheme.accent(context);
-    final glassAlpha = AppTheme.glassOpacity(context);
-    final configuredBlur = AppTheme.blurSigma(context);
-    final effectiveBlur = isGlass ? configuredBlur : blurSigma;
-    final baseColor = color ??
-        (isGlass
-            ? (isDark ? AppTheme.darkCard : Colors.white).withValues(alpha: glassAlpha)
-            : (isDark ? AppTheme.darkCard : Colors.white).withValues(alpha: isDark ? 0.84 : 0.78));
     final surface = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: isGlass ? null : baseColor,
-        gradient: isGlass
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  (isDark ? Colors.white.withValues(alpha: 0.14) : Colors.white.withValues(alpha: 0.84)),
-                  baseColor,
-                  accent.withValues(alpha: isDark ? 0.08 : 0.05),
-                ],
-              )
-            : null,
+        color: color ?? (isDark ? AppTheme.darkCard : Colors.white).withValues(alpha: isDark ? 0.84 : 0.78),
         borderRadius: radius,
         border: Border.all(
-          color: borderColor ??
-              (isGlass
-                  ? (isDark ? Colors.white.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.82))
-                  : AppTheme.border(context).withValues(alpha: 0.9)),
-          width: isGlass ? 1.15 : 1.0,
+          color: borderColor ?? AppTheme.border(context).withValues(alpha: 0.9),
         ),
         boxShadow: boxShadow ??
             [
               BoxShadow(
-                color: (isDark ? Colors.black : accent).withValues(alpha: isDark ? 0.28 : (isGlass ? 0.12 : 0.06)),
-                blurRadius: isGlass ? 22 : 18,
+                color: (isDark ? Colors.black : AppTheme.primaryBlue).withValues(alpha: isDark ? 0.25 : 0.06),
+                blurRadius: 18,
                 offset: const Offset(0, 6),
               ),
             ],
       ),
       child: child,
     );
-    if (effectiveBlur <= 0) return surface;
+    if (blurSigma <= 0) return surface;
     return ClipRRect(
       borderRadius: radius,
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: effectiveBlur, sigmaY: effectiveBlur),
+        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
         child: surface,
       ),
     );
@@ -236,31 +212,28 @@ Future<T?> showBlurredDialog<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
-  final isGlass = AppTheme.isLiquidGlass(context);
-  final targetBlur = isGlass ? AppTheme.blurSigma(context).clamp(4.0, 18.0) : 6.0;
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: isGlass ? 0.36 : 0.42),
-    transitionDuration: Duration(milliseconds: isGlass ? 260 : 170),
+    barrierColor: Colors.black.withValues(alpha: 0.42),
+    transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (ctx, animation, secondaryAnimation) => builder(ctx),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(
         parent: animation,
-        curve: isGlass ? Curves.easeOutBack : Curves.easeOutCubic,
+        curve: Curves.easeOutCubic,
         reverseCurve: Curves.easeInCubic,
       );
-      final blurVal = targetBlur * curved.value.clamp(0.0, 1.0);
       return Stack(
         fit: StackFit.expand,
         children: [
           FadeTransition(
-            opacity: animation,
+            opacity: curved,
             child: IgnorePointer(
               child: RepaintBoundary(
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: blurVal, sigmaY: blurVal),
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
                   child: const SizedBox.expand(),
                 ),
               ),
@@ -268,18 +241,10 @@ Future<T?> showBlurredDialog<T>({
           ),
           Center(
             child: FadeTransition(
-              opacity: animation,
+              opacity: curved,
               child: ScaleTransition(
-                scale: Tween<double>(begin: isGlass ? 0.90 : 0.94, end: 1.0).animate(curved),
-                child: isGlass
-                    ? ClipRRect(
-                        borderRadius: BorderRadius.circular(26),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: targetBlur, sigmaY: targetBlur),
-                          child: child,
-                        ),
-                      )
-                    : child,
+                scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+                child: child,
               ),
             ),
           ),
@@ -294,14 +259,12 @@ Future<T?> showBlurredBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
 }) {
-  final isGlass = AppTheme.isLiquidGlass(context);
-  final targetBlur = isGlass ? AppTheme.blurSigma(context).clamp(4.0, 18.0) : 6.0;
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.45),
-    transitionDuration: Duration(milliseconds: isGlass ? 260 : 210),
+    transitionDuration: const Duration(milliseconds: 210),
     pageBuilder: (ctx, animation, secondaryAnimation) => SafeArea(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -325,7 +288,7 @@ Future<T?> showBlurredBottomSheet<T>({
             child: IgnorePointer(
               child: RepaintBoundary(
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: targetBlur, sigmaY: targetBlur),
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
                   child: const SizedBox.expand(),
                 ),
               ),
@@ -462,7 +425,7 @@ class _VideoProgressDialogState extends State<VideoProgressDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final accent = AppTheme.accent(context);
+    final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
     return PopScope(
       canPop: false,
       child: Center(

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -36,7 +37,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   bool _notifPermGranted = true;
   bool _checkingUpdate = false;
   UpdateCheckResult? _updateResult;
-  double? _refreshRateHz;
 
   @override
   void initState() {
@@ -69,16 +69,10 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     String ver = '';
-    double? hz;
     try {
       final info = await PackageInfo.fromPlatform();
       ver = info.version;
     } catch (_) {}
-    if (!kIsWeb && Platform.isAndroid) {
-      try {
-        hz = await _nativeSettingsChannel.invokeMethod<double>('getDisplayRefreshRate');
-      } catch (_) {}
-    }
     if (!mounted) return;
     setState(() {
       _soundEnabled = prefs.getBool(NotificationService.prefSoundKey) ?? true;
@@ -87,7 +81,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
       _soundUri = prefs.getString(NotificationService.prefSoundUriKey);
       _soundName = prefs.getString(NotificationService.prefSoundNameKey) ?? 'Default System Sound';
       _version = ver;
-      _refreshRateHz = hz;
     });
     await Future.wait([
       _refreshPermissionSummary(),
@@ -185,7 +178,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
 
   @override
   Widget build(BuildContext context) {
-    final accent = AppTheme.accent(context);
+    final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
     final release = _updateResult?.latestRelease;
     final hasUpdate = _updateResult?.hasUpdate == true && release != null;
 
@@ -254,154 +247,51 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                             context,
                             label: 'Light',
                             icon: Icons.light_mode_rounded,
-                            selected: mode == ThemeMode.light && !AppTheme.hasCustomization,
+                            selected: mode == ThemeMode.light,
                             color: AppTheme.warningAmber,
-                            onTap: () => AppTheme.resetToStandardTheme(ThemeMode.light),
+                            onTap: () => AppTheme.setThemeMode(ThemeMode.light),
                           ),
                           const SizedBox(width: 8),
                           _themeOption(
                             context,
                             label: 'Dark',
                             icon: Icons.dark_mode_rounded,
-                            selected: mode == ThemeMode.dark && !AppTheme.hasCustomization,
+                            selected: mode == ThemeMode.dark,
                             color: AppTheme.lightBlue,
-                            onTap: () => AppTheme.resetToStandardTheme(ThemeMode.dark),
+                            onTap: () => AppTheme.setThemeMode(ThemeMode.dark),
                           ),
                           const SizedBox(width: 8),
                           _themeOption(
                             context,
                             label: 'Auto',
                             icon: Icons.brightness_auto_rounded,
-                            selected: mode == ThemeMode.system && !AppTheme.hasCustomization,
+                            selected: mode == ThemeMode.system,
                             color: accent,
-                            onTap: () => AppTheme.resetToStandardTheme(ThemeMode.system),
+                            onTap: () => AppTheme.setThemeMode(ThemeMode.system),
                           ),
                         ],
                       ),
                       const SizedBox(height: 14),
                       Divider(height: 1, color: AppTheme.border(context)),
                       const SizedBox(height: 12),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => _showCustomizationDialog(context),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.surfaceBg(context),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: AppTheme.hasCustomization
-                                  ? accent.withValues(alpha: 0.45)
-                                  : AppTheme.border(context),
+                      Row(
+                        children: [
+                          Icon(Icons.speed_rounded, size: 17, color: accent),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Live Refresh Rate',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textPrimary(context),
+                              ),
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: accent.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(Icons.auto_fix_high_rounded, size: 18, color: accent),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Text(
-                                          'UI Customization',
-                                          style: TextStyle(
-                                            fontFamily: 'Outfit',
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppTheme.textPrimary(context),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: accent.withValues(alpha: 0.16),
-                                            borderRadius: BorderRadius.circular(6),
-                                            border: Border.all(color: accent.withValues(alpha: 0.35)),
-                                          ),
-                                          child: Text(
-                                            'BETA',
-                                            style: TextStyle(
-                                              fontFamily: 'Inter',
-                                              fontSize: 9,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: 0.6,
-                                              color: accent,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      AppTheme.hasCustomization
-                                          ? '${AppTheme.liquidGlassNotifier.value ? 'Liquid Glass (${(AppTheme.glassOpacityNotifier.value * 100).round()}%)' : 'Custom Theme'}'
-                                              '${AppTheme.customColorNotifier.value != null ? ' • ${AppTheme.formatHexColor(AppTheme.customColorNotifier.value!)}' : ''}'
-                                          : 'Liquid Glass, Transparency & Custom Colors',
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 11.5,
-                                        color: AppTheme.textSecondary(context),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right_rounded, color: AppTheme.textSecondary(context)),
-                            ],
-                          ),
-                        ),
+                          _LiveRefreshRateBadge(accent: accent),
+                        ],
                       ),
-                      if (_refreshRateHz != null && _refreshRateHz! > 0) ...[
-                        const SizedBox(height: 14),
-                        Divider(height: 1, color: AppTheme.border(context)),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Icon(Icons.speed_rounded, size: 17, color: accent),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Display Refresh Rate',
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textPrimary(context),
-                                ),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: accent.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: accent.withValues(alpha: 0.25)),
-                              ),
-                              child: Text(
-                                '${_refreshRateHz!.round()} Hz',
-                                style: TextStyle(
-                                  fontFamily: 'Outfit',
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: accent,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
                     ],
                   );
                 },
@@ -888,540 +778,6 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
         },
       ),
     );
-  }
-
-  Future<void> _showCustomizationDialog(BuildContext parentContext) async {
-    if (!mounted) return;
-    bool liquidGlass = AppTheme.liquidGlassNotifier.value;
-    double glassOpacity = AppTheme.glassOpacityNotifier.value;
-    double blurIntensity = AppTheme.blurIntensityNotifier.value;
-    ThemeMode selectedMode = AppTheme.themeModeNotifier.value;
-    Color? selectedColor = AppTheme.customColorNotifier.value;
-    final hexCtrl = TextEditingController(
-      text: selectedColor != null ? AppTheme.formatHexColor(selectedColor) : '',
-    );
-    String? errorText;
-
-    VideoPlayerController? customVideoCtrl;
-    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
-      customVideoCtrl = VideoPlayerController.asset(
-        'assets/customization_loader.mp4',
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      customVideoCtrl.initialize().then((_) {
-        customVideoCtrl?.setLooping(true);
-        customVideoCtrl?.setVolume(0.0);
-      }).catchError((_) {});
-    }
-
-    try {
-      await showBlurredDialog(
-        context: parentContext,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final isDark = AppTheme.isDark(ctx);
-            final previewAccent = selectedColor ?? (isDark ? AppTheme.lightBlue : AppTheme.primaryBlue);
-            return Dialog(
-              backgroundColor: AppTheme.cardBg(ctx),
-              insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(26),
-                side: BorderSide(color: AppTheme.border(ctx)),
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: 520, maxHeight: MediaQuery.of(ctx).size.height * 0.88),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: previewAccent.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(11),
-                              ),
-                              child: Icon(Icons.auto_fix_high_rounded, color: previewAccent, size: 20),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Text(
-                                        'UI Customization',
-                                        style: TextStyle(
-                                          fontFamily: 'Outfit',
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.textPrimary(ctx),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: previewAccent.withValues(alpha: 0.16),
-                                          borderRadius: BorderRadius.circular(6),
-                                          border: Border.all(color: previewAccent.withValues(alpha: 0.4)),
-                                        ),
-                                        child: Text(
-                                          'BETA',
-                                          style: TextStyle(
-                                            fontFamily: 'Inter',
-                                            fontSize: 9.5,
-                                            fontWeight: FontWeight.w800,
-                                            color: previewAccent,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  Text(
-                                    'Apple Liquid Glass, Transparency & Custom Colors',
-                                    style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textSecondary(ctx)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              onPressed: () => Navigator.pop(ctx),
-                              icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        // Live Liquid Glass Preview Card & Button
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20),
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                previewAccent.withValues(alpha: liquidGlass ? 0.24 : 0.10),
-                                (isDark ? AppTheme.darkSurface : AppTheme.bgSurface),
-                                previewAccent.withValues(alpha: liquidGlass ? 0.14 : 0.05),
-                              ],
-                            ),
-                            border: Border.all(
-                              color: liquidGlass
-                                  ? Colors.white.withValues(alpha: isDark ? 0.26 : 0.78)
-                                  : previewAccent.withValues(alpha: 0.25),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      liquidGlass ? 'Liquid Glass Preview' : 'Standard UI Preview',
-                                      style: TextStyle(
-                                        fontFamily: 'Outfit',
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.textPrimary(ctx),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Transparency ${(glassOpacity * 100).round()}% • ${selectedColor != null ? AppTheme.formatHexColor(selectedColor!) : 'Default'}',
-                                      style: TextStyle(
-                                        fontFamily: 'Inter',
-                                        fontSize: 11,
-                                        color: AppTheme.textSecondary(ctx),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                                decoration: BoxDecoration(
-                                  color: previewAccent.withValues(alpha: liquidGlass ? glassOpacity : 1.0),
-                                  borderRadius: BorderRadius.circular(liquidGlass ? 20 : 12),
-                                  border: liquidGlass
-                                      ? Border.all(color: Colors.white.withValues(alpha: 0.45), width: 1.2)
-                                      : null,
-                                  boxShadow: liquidGlass
-                                      ? [
-                                          BoxShadow(
-                                            color: previewAccent.withValues(alpha: 0.35),
-                                            blurRadius: 14,
-                                            offset: const Offset(0, 4),
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                                child: const Text(
-                                  'Button',
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        SwitchListTile.adaptive(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                          value: liquidGlass,
-                          activeTrackColor: previewAccent,
-                          title: Text(
-                            'Apple Liquid Glass (Beta)',
-                            style: TextStyle(
-                              fontFamily: 'Outfit',
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary(ctx),
-                            ),
-                          ),
-                          subtitle: Text(
-                            'Translucent glass popups, cards & specular buttons',
-                            style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textSecondary(ctx)),
-                          ),
-                          onChanged: (v) => setDialogState(() => liquidGlass = v),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Text(
-                              'Button & Glass Transparency',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textSecondary(ctx),
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '${(glassOpacity * 100).round()}%',
-                              style: TextStyle(
-                                fontFamily: 'Outfit',
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: previewAccent,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SliderTheme(
-                          data: SliderTheme.of(ctx).copyWith(
-                            activeTrackColor: previewAccent,
-                            inactiveTrackColor: previewAccent.withValues(alpha: 0.18),
-                            thumbColor: Colors.white,
-                            overlayColor: previewAccent.withValues(alpha: 0.16),
-                            trackHeight: 6,
-                          ),
-                          child: Slider(
-                            min: 0.15,
-                            max: 0.95,
-                            divisions: 16,
-                            value: glassOpacity,
-                            onChanged: (v) => setDialogState(() => glassOpacity = v),
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            Text(
-                              'Popup & Glass Blur',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textSecondary(ctx),
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              '${blurIntensity.round()} px',
-                              style: TextStyle(
-                                fontFamily: 'Outfit',
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: previewAccent,
-                              ),
-                            ),
-                          ],
-                        ),
-                        SliderTheme(
-                          data: SliderTheme.of(ctx).copyWith(
-                            activeTrackColor: previewAccent,
-                            inactiveTrackColor: previewAccent.withValues(alpha: 0.18),
-                            thumbColor: Colors.white,
-                            overlayColor: previewAccent.withValues(alpha: 0.16),
-                            trackHeight: 6,
-                          ),
-                          child: Slider(
-                            min: 0,
-                            max: 18,
-                            divisions: 18,
-                            value: blurIntensity,
-                            onChanged: (v) => setDialogState(() => blurIntensity = v),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Base Brightness',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textSecondary(ctx),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          children: [
-                            for (final item in [
-                              (mode: ThemeMode.light, label: 'Light'),
-                              (mode: ThemeMode.dark, label: 'Dark'),
-                              (mode: ThemeMode.system, label: 'Auto'),
-                            ])
-                              ChoiceChip(
-                                label: Text(
-                                  item.label,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: selectedMode == item.mode ? previewAccent : AppTheme.textPrimary(ctx),
-                                  ),
-                                ),
-                                selected: selectedMode == item.mode,
-                                selectedColor: previewAccent.withValues(alpha: 0.16),
-                                checkmarkColor: previewAccent,
-                                side: BorderSide(
-                                  color: selectedMode == item.mode ? previewAccent : AppTheme.border(ctx),
-                                ),
-                                onSelected: (_) => setDialogState(() => selectedMode = item.mode),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Suggested Color Templates',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textSecondary(ctx),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final tpl in AppTheme.suggestedColors)
-                              GestureDetector(
-                                onTap: () => setDialogState(() {
-                                  selectedColor = tpl.color;
-                                  hexCtrl.text = AppTheme.formatHexColor(tpl.color);
-                                  errorText = null;
-                                }),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: tpl.color.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: selectedColor?.toARGB32() == tpl.color.toARGB32()
-                                          ? tpl.color
-                                          : tpl.color.withValues(alpha: 0.35),
-                                      width: selectedColor?.toARGB32() == tpl.color.toARGB32() ? 1.8 : 1.0,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 12,
-                                        height: 12,
-                                        decoration: BoxDecoration(color: tpl.color, shape: BoxShape.circle),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        tpl.name,
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppTheme.textPrimary(ctx),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        TextField(
-                          controller: hexCtrl,
-                          textCapitalization: TextCapitalization.characters,
-                          onChanged: (val) {
-                            final parsed = AppTheme.parseHexColor(val);
-                            setDialogState(() {
-                              if (parsed != null) {
-                                selectedColor = parsed;
-                                errorText = null;
-                              } else if (val.trim().isEmpty) {
-                                selectedColor = null;
-                                errorText = null;
-                              }
-                            });
-                          },
-                          decoration: InputDecoration(
-                            labelText: 'Custom Color Hex Code',
-                            hintText: '#2563EB',
-                            filled: true,
-                            fillColor: AppTheme.inputBg(ctx),
-                            prefixIcon: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Container(
-                                width: 18,
-                                height: 18,
-                                decoration: BoxDecoration(
-                                  color: previewAccent,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 1.5),
-                                ),
-                              ),
-                            ),
-                            suffixIcon: hexCtrl.text.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear_rounded, size: 18),
-                                    onPressed: () => setDialogState(() {
-                                      hexCtrl.clear();
-                                      selectedColor = null;
-                                      errorText = null;
-                                    }),
-                                  )
-                                : null,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                        ),
-                        if (errorText != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            errorText!,
-                            style: const TextStyle(color: AppTheme.errorRed, fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () async {
-                                  await AppTheme.resetToStandardTheme(selectedMode);
-                                  if (!ctx.mounted) return;
-                                  Navigator.pop(ctx);
-                                  if (mounted) {
-                                    AppTheme.showThemedSnackBar(
-                                      context,
-                                      'Restored standard MailFlow theme.',
-                                      icon: Icons.refresh_rounded,
-                                    );
-                                  }
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(vertical: 13),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                ),
-                                child: const Text('Reset Default'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              flex: 2,
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: previewAccent.withValues(alpha: liquidGlass ? glassOpacity : 1.0),
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 13),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                ),
-                                icon: const Icon(Icons.check_rounded, size: 18),
-                                label: const Text('Apply Customization'),
-                                onPressed: () async {
-                                  final rawHex = hexCtrl.text.trim();
-                                  Color? finalColor = selectedColor;
-                                  if (rawHex.isNotEmpty) {
-                                    final parsed = AppTheme.parseHexColor(rawHex);
-                                    if (parsed == null) {
-                                      setDialogState(() => errorText = 'Please enter a valid 6-digit hex color code (e.g. #2563EB).');
-                                      return;
-                                    }
-                                    finalColor = parsed;
-                                  }
-                                  FocusManager.instance.primaryFocus?.unfocus();
-                                  String? applyErr;
-                                  final ok = await VideoProgressDialog.show(
-                                    context: ctx,
-                                    assetPath: 'assets/customization_loader.mp4',
-                                    preloadedController: customVideoCtrl,
-                                    title: 'Applying Customization...',
-                                    subtitle: 'Updating Liquid Glass surfaces, transparency & colors across MailFlow.',
-                                    task: () => AppTheme.applyCustomization(
-                                      mode: selectedMode,
-                                      liquidGlass: liquidGlass,
-                                      customColor: finalColor,
-                                      glassOpacity: glassOpacity,
-                                      blurIntensity: blurIntensity,
-                                    ),
-                                    onError: (e) => applyErr = e.toString().replaceFirst('Exception: ', ''),
-                                  );
-                                  if (!ctx.mounted) return;
-                                  if (ok == true) {
-                                    Navigator.pop(ctx);
-                                    if (mounted) {
-                                      AppTheme.showThemedSnackBar(
-                                        context,
-                                        'Customization applied! ${liquidGlass ? 'Liquid Glass (Beta)' : 'Custom Theme'} is now active.',
-                                        icon: Icons.auto_fix_high_rounded,
-                                        accentColor: previewAccent,
-                                      );
-                                    }
-                                  } else {
-                                    setDialogState(() => errorText = applyErr ?? 'Unable to apply customization.');
-                                  }
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    } finally {
-      await customVideoCtrl?.dispose();
-    }
   }
 
   Future<void> _showFeedbackDialog() async {
@@ -2175,6 +1531,95 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveRefreshRateBadge extends StatefulWidget {
+  final Color accent;
+  const _LiveRefreshRateBadge({required this.accent});
+
+  @override
+  State<_LiveRefreshRateBadge> createState() => _LiveRefreshRateBadgeState();
+}
+
+class _LiveRefreshRateBadgeState extends State<_LiveRefreshRateBadge> with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  final ValueNotifier<int> _hz = ValueNotifier<int>(60);
+  Duration _windowStart = Duration.zero;
+  int _frameCount = 0;
+  bool _seeded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker((elapsed) {
+      if (_windowStart == Duration.zero) {
+        _windowStart = elapsed;
+        _frameCount = 0;
+        return;
+      }
+      _frameCount++;
+      final dtMs = (elapsed - _windowStart).inMilliseconds;
+      if (dtMs >= 500 && _frameCount > 0) {
+        final measured = (_frameCount * 1000 / dtMs).round().clamp(1, 240);
+        if (_hz.value != measured) _hz.value = measured;
+        _windowStart = elapsed;
+        _frameCount = 0;
+      }
+    });
+    _ticker.start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_seeded) {
+      _seeded = true;
+      final displayHz = View.of(context).display.refreshRate.round();
+      if (displayHz > 0) _hz.value = displayHz;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _hz.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: _hz,
+      builder: (context, hz, _) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          color: widget.accent.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: widget.accent.withValues(alpha: 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 6,
+              height: 6,
+              decoration: const BoxDecoration(color: AppTheme.successGreen, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              '$hz Hz',
+              style: TextStyle(
+                fontFamily: 'Outfit',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: widget.accent,
+              ),
+            ),
+          ],
         ),
       ),
     );

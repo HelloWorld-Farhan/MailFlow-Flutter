@@ -167,50 +167,9 @@ jobs:
           name: windows-artifact
           path: MailFlow-Windows-Setup.exe
 
-  # ── 3. macOS Build (.dmg) ───────────────────────────────────────────────────
-  build-macos:
-    name: Build macOS DMG
-    runs-on: macos-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
-
-      - name: Enable macOS Desktop
-        run: flutter config --enable-macos-desktop
-
-      - name: Install Dependencies
-        run: flutter pub get
-
-      - name: Build macOS
-        run: >
-          flutter build macos --release
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
-          --dart-define=BACKEND_API_URL=${{ secrets.BACKEND_API_URL }}
-          --dart-define=BACKEND_API_SECRET=${{ secrets.BACKEND_API_SECRET }}
-          --dart-define=GOOGLE_OAUTH_WEB_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_WEB_CLIENT_ID }}
-
-      - name: Create DMG File
-        run: |
-          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then echo "No .app bundle found"; exit 1; fi
-          hdiutil create -volname "MailFlow" -srcfolder "$APP_PATH" -ov -format UDZO "MailFlow-macOS.dmg"
-
-      - name: Upload macOS DMG
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-artifact
-          path: MailFlow-macOS.dmg
-
-  # ── 4. iOS Build (.ipa) ─────────────────────────────────────────────────────
-  build-ios:
-    name: Build iOS IPA
+  # ── 3. Apple Builds (macOS .dmg + iOS .ipa on single macOS runner) ─────────
+  build-apple:
+    name: Build Apple (macOS DMG & iOS IPA)
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -233,34 +192,55 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pods-
 
-      - name: Install Dependencies
-        run: flutter pub get
-
-      - name: Build iOS App
-        run: >
-          flutter build ios --release --no-codesign
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
-          --dart-define=BACKEND_API_URL=${{ secrets.BACKEND_API_URL }}
-          --dart-define=BACKEND_API_SECRET=${{ secrets.BACKEND_API_SECRET }}
-          --dart-define=GOOGLE_OAUTH_WEB_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_WEB_CLIENT_ID }}
-
-      - name: Package IPA
+      - name: Enable macOS Desktop & Install Dependencies
         run: |
+          flutter config --enable-macos-desktop
+          flutter pub get
+
+      - name: Build macOS DMG
+        continue-on-error: true
+        run: |
+          flutter build macos --release \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=BACKEND_API_URL=${{ secrets.BACKEND_API_URL }} \
+            --dart-define=BACKEND_API_SECRET=${{ secrets.BACKEND_API_SECRET }} \
+            --dart-define=GOOGLE_OAUTH_WEB_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_WEB_CLIENT_ID }}
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then echo "No .app bundle found"; exit 1; fi
+          hdiutil create -volname "MailFlow" -srcfolder "$APP_PATH" -ov -format UDZO "MailFlow-macOS.dmg"
+
+      - name: Upload macOS DMG
+        if: hashFiles('MailFlow-macOS.dmg') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifact
+          path: MailFlow-macOS.dmg
+
+      - name: Build & Package iOS IPA
+        continue-on-error: true
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }} \
+            --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }} \
+            --dart-define=BACKEND_API_URL=${{ secrets.BACKEND_API_URL }} \
+            --dart-define=BACKEND_API_SECRET=${{ secrets.BACKEND_API_SECRET }} \
+            --dart-define=GOOGLE_OAUTH_WEB_CLIENT_ID=${{ secrets.GOOGLE_OAUTH_WEB_CLIENT_ID }}
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
           zip -r MailFlow-iOS.ipa Payload
 
       - name: Upload iOS IPA
+        if: hashFiles('MailFlow-iOS.ipa') != ''
         uses: actions/upload-artifact@v4
         with:
           name: ios-artifact
           path: MailFlow-iOS.ipa
 
-  # ── 5. Publish All to GitHub Releases ───────────────────────────────────────
+  # ── 4. Publish All to GitHub Releases ───────────────────────────────────────
   publish-release:
     name: Publish All Binaries to GitHub Release
-    needs: [build-android, build-windows, build-macos, build-ios]
+    needs: [build-android, build-windows, build-apple]
     if: ${{ always() && needs.build-android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:

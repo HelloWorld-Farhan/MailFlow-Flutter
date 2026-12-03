@@ -26,10 +26,6 @@ class StorageService {
   static const String _templatesKey = 'saved_templates';
   static const String _draftsKey = 'saved_schedule_drafts';
   static const String _themeModeKey = 'theme_mode';
-  static const String _liquidGlassKey = 'liquid_glass_enabled';
-  static const String _customAccentKey = 'custom_accent_hex';
-  static const String _glassOpacityKey = 'glass_opacity';
-  static const String _glassBlurKey = 'glass_blur_sigma';
   static const String _deviceIdKey = 'mailflow_device_id';
   static const String _freshResetKey = 'fresh_reset_v320';
 
@@ -82,51 +78,6 @@ class StorageService {
   static Future<void> saveThemeMode(ThemeMode mode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeModeKey, mode.name);
-  }
-
-  static Future<bool> getLiquidGlass() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_liquidGlassKey) ?? false;
-  }
-
-  static Future<void> saveLiquidGlass(bool enabled) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_liquidGlassKey, enabled);
-  }
-
-  static Future<String?> getCustomAccentHex() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_customAccentKey);
-    return (raw == null || raw.trim().isEmpty) ? null : raw.trim();
-  }
-
-  static Future<void> saveCustomAccentHex(String? hex) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (hex == null || hex.trim().isEmpty) {
-      await prefs.remove(_customAccentKey);
-    } else {
-      await prefs.setString(_customAccentKey, hex.trim().toUpperCase());
-    }
-  }
-
-  static Future<double> getGlassOpacity() async {
-    final prefs = await SharedPreferences.getInstance();
-    return (prefs.getDouble(_glassOpacityKey) ?? 0.72).clamp(0.15, 0.95);
-  }
-
-  static Future<void> saveGlassOpacity(double value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_glassOpacityKey, value.clamp(0.15, 0.95));
-  }
-
-  static Future<double> getGlassBlur() async {
-    final prefs = await SharedPreferences.getInstance();
-    return (prefs.getDouble(_glassBlurKey) ?? 8.0).clamp(0.0, 18.0);
-  }
-
-  static Future<void> saveGlassBlur(double value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_glassBlurKey, value.clamp(0.0, 18.0));
   }
 
   static Future<List<String>> getSenderEmails() async {
