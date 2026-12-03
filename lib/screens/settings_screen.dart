@@ -17,7 +17,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProviderStateMixin {
+class _SettingsScreenState extends State<SettingsScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const import_services.MethodChannel _settingsChannel =
       import_services.MethodChannel('com.helloworld.mailflow/settings');
   late TabController _tabController;
@@ -28,9 +29,24 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 2, vsync: this);
     _defaultBrowserIconFuture = _loadDefaultBrowserIcon();
     _loadTemplates();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      import_services.SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    } else if (state == AppLifecycleState.resumed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        import_services.SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      });
+    }
   }
 
   Future<Uint8List?> _loadDefaultBrowserIcon() async {
@@ -44,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
   }
@@ -1336,9 +1353,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
         ),
       ),
       floatingActionButton: AnimatedBuilder(
-        animation: _tabController,
+        animation: _tabController.animation ?? _tabController,
         builder: (context, _) {
-          final isSubject = _tabController.index == 0;
+          final animVal = _tabController.animation?.value ?? _tabController.index.toDouble();
+          final isSubject = animVal.round() == 0;
           return FloatingActionButton.extended(
             onPressed: () => _showTemplateModal(type: isSubject ? 'Subject' : 'Body'),
             label: Text(

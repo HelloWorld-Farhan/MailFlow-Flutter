@@ -77,9 +77,28 @@ class MainActivity : FlutterActivity() {
                     "getDefaultBrowserIcon" -> {
                         result.success(loadDefaultBrowserIconBytes())
                     }
+                    "getDisplayRefreshRate" -> {
+                        result.success(getMaxRefreshRateHz())
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun getMaxRefreshRateHz(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                windowManager.defaultDisplay
+            }
+            val bestMode = activeDisplay?.supportedModes?.maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.refreshRate > 0f) {
+                return kotlin.math.round(bestMode.refreshRate).toInt()
+            }
+        }
+        return 60
     }
 
     private fun loadDefaultBrowserIconBytes(): ByteArray? {

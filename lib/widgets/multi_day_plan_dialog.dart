@@ -137,7 +137,60 @@ Future<bool?> showMultiDayPlanDialog(
                         physics: const BouncingScrollPhysics(),
                         padding: const EdgeInsets.all(14),
                         itemCount: days.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        separatorBuilder: (_, idx) {
+                          final prevDt = DateHelpers.parseDmy(days[idx].dateDmy);
+                          final nextDt = DateHelpers.parseDmy(days[idx + 1].dateDmy);
+                          if (prevDt != null && nextDt != null) {
+                            final diff = nextDt.difference(prevDt).inDays;
+                            if (diff > 1) {
+                              final skippedLabels = <String>[];
+                              for (int step = 1; step < diff; step++) {
+                                final d = prevDt.add(Duration(days: step));
+                                if (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday) {
+                                  final dayTag = d.weekday == DateTime.saturday ? 'Sat' : 'Sun';
+                                  skippedLabels.add('$dayTag ${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}');
+                                }
+                              }
+                              if (skippedLabels.isNotEmpty) {
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 6),
+                                  child: Row(
+                                    children: [
+                                      Expanded(child: Divider(color: AppTheme.border(ctx), height: 1)),
+                                      Container(
+                                        margin: const EdgeInsets.symmetric(horizontal: 8),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: AppTheme.warningAmber.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(color: AppTheme.warningAmber.withValues(alpha: 0.32)),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(Icons.weekend_rounded, size: 13, color: AppTheme.warningAmber),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              'Weekend skipped (${skippedLabels.join(' • ')})',
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppTheme.warningAmber,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Expanded(child: Divider(color: AppTheme.border(ctx), height: 1)),
+                                    ],
+                                  ),
+                                );
+                              }
+                            }
+                          }
+                          return const SizedBox(height: 8);
+                        },
                         itemBuilder: (_, idx) {
                           final day = days[idx];
                           final isExpanded = expandedDays.contains(idx);

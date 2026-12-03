@@ -177,7 +177,17 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      });
       BackendService.verifyCloudConnection();
       _loadHistory();
       final last = _lastUpdateCheckAt;
@@ -1851,8 +1861,80 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   @override
   void initState() {
     super.initState();
-    _contacts = List.of(widget.initialContacts);
+    _contacts = _dedupeContacts(widget.initialContacts);
     _searchCtrl.addListener(() => setState(() {}));
+  }
+
+  List<SavedContact> _dedupeContacts(List<SavedContact> raw) {
+    final byEmail = <String, SavedContact>{};
+    for (final c in raw) {
+      final key = c.email.trim().toLowerCase();
+      if (key.isEmpty) continue;
+      final existing = byEmail[key];
+      if (existing == null) {
+        byEmail[key] = SavedContact(
+          email: key,
+          sources: Set<String>.from(c.sources),
+          savedDate: c.savedDate,
+          savedTime: c.savedTime,
+        );
+      } else {
+        existing.sources.addAll(c.sources);
+        final existingDt = existing.savedDate != null ? DateHelpers.parseDmy(existing.savedDate!) : null;
+        final nextDt = c.savedDate != null ? DateHelpers.parseDmy(c.savedDate!) : null;
+        if (nextDt != null && (existingDt == null || nextDt.isAfter(existingDt))) {
+          byEmail[key] = SavedContact(
+            email: key,
+            sources: existing.sources,
+            savedDate: c.savedDate,
+            savedTime: c.savedTime ?? existing.savedTime,
+          );
+        }
+      }
+    }
+    return byEmail.values.toList();
+  }
+
+  Widget _highlightedEmailText(
+    BuildContext ctx,
+    String email,
+    String query,
+    Color accent, {
+    double fontSize = 13.5,
+  }) {
+    final baseStyle = TextStyle(
+      fontFamily: 'Inter',
+      fontSize: fontSize,
+      fontWeight: FontWeight.w500,
+      color: AppTheme.textPrimary(ctx),
+    );
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      return SelectableText(email, style: baseStyle);
+    }
+    final lower = email.toLowerCase();
+    final spans = <TextSpan>[];
+    int start = 0;
+    while (true) {
+      final idx = lower.indexOf(q, start);
+      if (idx < 0) {
+        if (start < email.length) spans.add(TextSpan(text: email.substring(start)));
+        break;
+      }
+      if (idx > start) spans.add(TextSpan(text: email.substring(start, idx)));
+      spans.add(
+        TextSpan(
+          text: email.substring(idx, idx + q.length),
+          style: TextStyle(
+            color: accent,
+            fontWeight: FontWeight.w800,
+            backgroundColor: accent.withValues(alpha: 0.16),
+          ),
+        ),
+      );
+      start = idx + q.length;
+    }
+    return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
   }
 
   @override
@@ -2310,7 +2392,103 @@ class _ContactsDialogState extends State<_ContactsDialog> {
               Divider(color: AppTheme.border(context), height: 1),
               const SizedBox(height: 10),
               Expanded(
-                child: dateEntries.isEmpty
+                child: () {
+                  final query = _searchCtrl.text.trim();
+                  if (query.isNotEmpty) {
+                    final matches = _filteredContacts;
+                    if (matches.isEmpty) {
+                      return Center(
+                        child: Text(
+                          'No contacts match "$_selectedFilter" for "$query".',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textSecondary(context)),
+                        ),
+                      );
+                    }
+                    final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+                    return ListView.separated(
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: matches.length,
+                      separatorBuilder: (_, __) => Divider(color: AppTheme.border(context), height: 1),
+                      itemBuilder: (_, i) {
+                        final contact = matches[i];
+                        final sources = contact.sources.toList()..sort();
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 16,
+                                backgroundColor: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                                child: Text(
+                                  contact.email[0].toUpperCase(),
+                                  style: TextStyle(color: accent, fontWeight: FontWeight.w700, fontSize: 12.5),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _highlightedEmailText(context, contact.email, query, accent),
+                                    if (contact.savedDate != null || sources.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Wrap(
+                                        spacing: 5,
+                                        runSpacing: 4,
+                                        children: [
+                                          if (contact.savedDate != null)
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: AppTheme.surfaceBg(context),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: AppTheme.border(context)),
+                                              ),
+                                              child: Text(
+                                                contact.savedTime != null
+                                                    ? '${contact.savedDate} • ${contact.savedTime}'
+                                                    : contact.savedDate!,
+                                                style: TextStyle(
+                                                  fontFamily: 'Inter',
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: AppTheme.textSecondary(context),
+                                                ),
+                                              ),
+                                            ),
+                                          ...sources.map((s) {
+                                            final c = _sourceColor(s);
+                                            return Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: c.withValues(alpha: 0.12),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                s,
+                                                style: TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w700, color: c),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Copy email',
+                                icon: Icon(Icons.copy_rounded, size: 17, color: AppTheme.textSecondary(context)),
+                                onPressed: () => Clipboard.setData(ClipboardData(text: contact.email)),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  }
+                  return dateEntries.isEmpty
                     ? Center(
                         child: Text(
                           _contacts.isEmpty
@@ -2437,7 +2615,8 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                             ),
                           );
                         },
-                      ),
+                      );
+                }(),
               ),
             ],
           ),
@@ -2473,12 +2652,24 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
   static const double _approxChipExtent = 136.0;
   bool _canScrollLeft = false;
   bool _canScrollRight = false;
+  Timer? _snapBackTimer;
 
   double _targetOffset() {
     if (widget.ongoingDayNum == null) return 0;
     final idx = widget.days.indexWhere((d) => d.dayNumber == widget.ongoingDayNum);
     final leadIdx = (idx - 1).clamp(0, widget.days.length - 1);
     return leadIdx * _approxChipExtent;
+  }
+
+  void _scheduleSnapBack() {
+    _snapBackTimer?.cancel();
+    _snapBackTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted || !_ctrl.hasClients) return;
+      final target = _targetOffset().clamp(0.0, _ctrl.position.maxScrollExtent);
+      if ((_ctrl.offset - target).abs() > 6) {
+        _ctrl.animateTo(target, duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic);
+      }
+    });
   }
 
   void _updateScrollIndicators() {
@@ -2498,6 +2689,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     if (!_ctrl.hasClients) return;
     final target = (_ctrl.offset + delta).clamp(0.0, _ctrl.position.maxScrollExtent);
     _ctrl.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+    _scheduleSnapBack();
   }
 
   @override
@@ -2524,6 +2716,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
 
   @override
   void dispose() {
+    _snapBackTimer?.cancel();
     _ctrl.removeListener(_updateScrollIndicators);
     _ctrl.dispose();
     super.dispose();
@@ -2544,12 +2737,21 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
               ),
             ),
           Expanded(
-            child: ListView.separated(
-              controller: _ctrl,
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
-              itemCount: widget.days.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n is ScrollStartNotification && n.dragDetails != null) {
+                  _snapBackTimer?.cancel();
+                } else if (n is ScrollEndNotification) {
+                  _scheduleSnapBack();
+                }
+                return false;
+              },
+              child: ListView.separated(
+                controller: _ctrl,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+                itemCount: widget.days.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
               itemBuilder: (_, idx) {
                 final d = widget.days[idx];
                 final dayCount = d.items.length;
@@ -2592,6 +2794,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
                   ),
                 );
               },
+            ),
             ),
           ),
           if (_canScrollRight)
@@ -2888,7 +3091,44 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                     );
                   },
                 ),
-                child: _activePanel == 'body'
+                child: _activePanel == 'details'
+                    ? _buildSubPanel(
+                        key: const ValueKey('details'),
+                        title: 'Detail Info',
+                        icon: Icons.info_outline_rounded,
+                        child: SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _infoRow(Icons.account_circle_outlined, 'Sender', email.senderEmail),
+                              if (email.createdAt != null) _infoRow(Icons.add_task_rounded, 'Created On', email.createdAt!),
+                              Builder(builder: (context) {
+                                final wd = DateHelpers.weekdayName(email.scheduledDate);
+                                return _infoRow(Icons.calendar_today_rounded, 'Date', '${email.scheduledDate}${wd.isNotEmpty ? ' ($wd)' : ''}');
+                              }),
+                              _infoRow(Icons.access_time_rounded, 'Time', email.scheduledTime),
+                              _infoRow(Icons.category_outlined, 'Type', email.isMerged ? 'Merged PDF' : email.type),
+                              if ((email.type == 'PDF' || email.isMerged) &&
+                                  email.pdfName != null &&
+                                  email.pdfName!.trim().isNotEmpty)
+                                _infoRow(
+                                  Icons.picture_as_pdf_rounded,
+                                  'PDF File',
+                                  email.pdfName!.split(RegExp(r'[\\/]')).last,
+                                ),
+                              if (email.type == 'Multiple' || email.type == 'PDF' || email.isMerged)
+                                _infoRow(Icons.timer_outlined, 'Delay', '${email.delayMinutes} min between emails'),
+                              if (email.type == 'PDF' || email.isMerged)
+                                _infoRow(Icons.speed_rounded, 'Daily Limit', '${email.dailyLimit > 0 ? email.dailyLimit : 40} emails / day'),
+                              _infoRow(Icons.group_rounded, 'Recipients', '${email.recipients.length} total'),
+                              _infoRow(Icons.subject_rounded, 'Subject', email.subject.isEmpty ? '(No Subject)' : email.subject),
+                            ],
+                          ),
+                        ),
+                      )
+                    : _activePanel == 'body'
                     ? _buildSubPanel(
                         key: const ValueKey('body'),
                         title: 'Email Body',
@@ -3065,7 +3305,15 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                   ],
                                   if (email.type == 'Multiple' || email.type == 'PDF' || email.isMerged)
                                     _infoRow(Icons.timer_outlined, 'Delay', '${email.delayMinutes} min between emails'),
-                                  if (!isRunningOrStarting) ...[
+                                  if (isRunningOrStarting) ...[
+                                    _panelTrigger(
+                                      icon: Icons.info_outline_rounded,
+                                      label: 'Detail Info',
+                                      highlighted: true,
+                                      onTap: () => setState(() => _activePanel = 'details'),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ] else ...[
                                     _infoRow(Icons.subject_rounded, 'Subject', email.subject.isEmpty ? '(No Subject)' : email.subject),
                                     const SizedBox(height: 8),
                                     _panelTrigger(
@@ -3182,18 +3430,44 @@ class _DetailsDialogState extends State<_DetailsDialog> {
   }
 
   Widget _infoRow(IconData icon, String label, String value) {
+    final wrapToNextLine = value.contains('@') && value.length > 24;
+    final valueStyle = TextStyle(
+      fontFamily: 'Inter',
+      fontSize: 14,
+      fontWeight: FontWeight.w600,
+      color: AppTheme.textPrimary(context),
+      height: 1.4,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 20, color: AppTheme.textSecondary(context)),
-          const SizedBox(width: 16),
-          SizedBox(width: 72, child: Text(label, style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)))),
-          const SizedBox(width: 8),
-          Expanded(child: Text(value, style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textPrimary(context), height: 1.4))),
-        ],
-      ),
+      child: wrapToNextLine
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 20, color: AppTheme.textSecondary(context)),
+                    const SizedBox(width: 16),
+                    Text(label, style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context))),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.only(left: 36),
+                  child: SelectableText(value, style: valueStyle),
+                ),
+              ],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, size: 20, color: AppTheme.textSecondary(context)),
+                const SizedBox(width: 16),
+                SizedBox(width: 72, child: Text(label, style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)))),
+                const SizedBox(width: 8),
+                Expanded(child: Text(value, style: valueStyle)),
+              ],
+            ),
     );
   }
 
@@ -5664,10 +5938,10 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                 ),
               ],
             ),
-            if (todayDisabled || tmrwDisabled) ...[
+            if ((todayDisabled || tmrwDisabled) && weekdayStr.isEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                'Weekend off (Sat/Sun) — Single email only',
+                'Today/Tomorrow is a weekend (Sat/Sun) — pick any weekday',
                 style: TextStyle(
                   fontSize: 10.5,
                   color: AppTheme.textSecondary(context),
@@ -5894,11 +6168,23 @@ class _ResendModalState extends State<_ResendModal> {
     
     setState(() => _isSubmitting = true);
     try {
-      await BackendService.deleteCampaign(widget.email.id);
-      await BackendService.createCampaign(newEmail);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      _showMsg('Backend error: $e');
+      String? submitError;
+      final ok = await VideoProgressDialog.show(
+        context: context,
+        assetPath: 'assets/scheduling_loader.mp4',
+        title: 'Resending Schedule...',
+        subtitle: 'Updating your schedule & syncing cloud dispatch.\nYou can minimize the app safely — it finishes in the background.',
+        task: () async {
+          await BackendService.deleteCampaign(widget.email.id);
+          await BackendService.createCampaign(newEmail);
+        },
+        onError: (e) => submitError = e.toString().replaceFirst('Exception: ', ''),
+      );
+      if (ok == true && mounted) {
+        Navigator.pop(context);
+      } else if (submitError != null && mounted) {
+        _showMsg(submitError!);
+      }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }

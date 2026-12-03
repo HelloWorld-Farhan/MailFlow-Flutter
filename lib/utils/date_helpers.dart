@@ -39,7 +39,7 @@ class DateHelpers {
   static String todayDmy() => formatDmy(DateTime.now());
 
   static DateTime? parseDmy(String dateStr) {
-    final parts = dateStr.split('/');
+    final parts = dateStr.trim().replaceAll('-', '/').split('/');
     if (parts.length != 3) return null;
     final day = int.tryParse(parts[0]);
     final month = int.tryParse(parts[1]);
@@ -57,9 +57,9 @@ class DateHelpers {
     return _weekdays[dt.weekday - 1];
   }
 
-  /// Parses `dd/MM/yyyy` + `hh:mm AM/PM` into a local [DateTime].
+  /// Parses `dd/MM/yyyy` (or `dd-MM-yyyy`) + `hh:mm AM/PM` into a local [DateTime].
   static DateTime parseScheduleDateTime(String dateStr, String timeStr) {
-    final dParts = dateStr.split('/');
+    final dParts = dateStr.trim().replaceAll('-', '/').split('/');
     final tParts = timeStr.split(' ');
     final hm = tParts[0].split(':');
     int hour = int.parse(hm[0]);

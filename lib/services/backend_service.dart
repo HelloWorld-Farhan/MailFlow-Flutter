@@ -802,30 +802,55 @@ class BackendService {
     String deviceInfo = '',
   }) async {
     final uri = Uri.parse('${AppConfig.backendApiUrl}/feedback');
-    final res = await _client
-        .post(
-          uri,
-          headers: _workerHeaders,
-          body: jsonEncode({
-            'userName': userName.trim(),
-            'userEmail': userEmail.trim(),
-            'category': category.trim(),
-            'rating': rating,
-            'message': message.trim(),
-            'appVersion': appVersion,
-            'deviceInfo': deviceInfo,
-          }),
-        )
-        .timeout(const Duration(seconds: 20));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      String msg = 'Failed to submit feedback (${res.statusCode})';
-      try {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map && decoded['error'] != null) {
-          msg = decoded['error'].toString();
+    try {
+      final res = await _client
+          .post(
+            uri,
+            headers: _workerHeaders,
+            body: jsonEncode({
+              'userName': userName.trim(),
+              'userEmail': userEmail.trim(),
+              'category': category.trim(),
+              'rating': rating,
+              'message': message.trim(),
+              'appVersion': appVersion,
+              'deviceInfo': deviceInfo,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        String rawMsg = '';
+        try {
+          final decoded = jsonDecode(res.body);
+          if (decoded is Map && decoded['error'] != null) {
+            rawMsg = decoded['error'].toString();
+          }
+        } catch (_) {}
+        final low = rawMsg.toLowerCase();
+        if (low.contains('missing') ||
+            low.contains('not configured') ||
+            low.contains('apps_script') ||
+            low.contains('env') ||
+            res.statusCode >= 500) {
+          throw Exception('Feedback service is temporarily unavailable. Please try again shortly.');
         }
-      } catch (_) {}
-      throw Exception(msg);
+        if (rawMsg.isNotEmpty) {
+          throw Exception(rawMsg);
+        }
+        throw Exception('Could not send feedback right now. Please try again.');
+      }
+    } on TimeoutException {
+      throw Exception('Request timed out. Please check your internet connection and try again.');
+    } catch (e) {
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      final low = msg.toLowerCase();
+      if (low.contains('socketexception') ||
+          low.contains('clientexception') ||
+          low.contains('failed host lookup') ||
+          low.contains('connection')) {
+        throw Exception('No internet connection. Please check your network and try again.');
+      }
+      rethrow;
     }
   }
 }

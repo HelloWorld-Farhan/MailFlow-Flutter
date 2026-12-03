@@ -1,5 +1,10 @@
+import 'dart:io';
+import 'dart:math' show min;
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:video_player/video_player.dart';
 import '../theme/app_theme.dart';
 
 /// Theme-aware MailFlow logo badge that adapts the inner mark & container for Dark Mode.
@@ -303,4 +308,189 @@ Future<T?> showBlurredBottomSheet<T>({
       );
     },
   );
+}
+
+/// Blurred modal dialog showing a looping local asset video while an async task runs.
+class VideoProgressDialog extends StatefulWidget {
+  final String assetPath;
+  final String title;
+  final String subtitle;
+  final Future<void> Function() task;
+  final ValueChanged<Object> onError;
+  final VideoPlayerController? preloadedController;
+
+  const VideoProgressDialog({
+    super.key,
+    required this.assetPath,
+    required this.title,
+    required this.subtitle,
+    required this.task,
+    required this.onError,
+    this.preloadedController,
+  });
+
+  static Future<bool?> show({
+    required BuildContext context,
+    required String assetPath,
+    required String title,
+    required String subtitle,
+    required Future<void> Function() task,
+    required ValueChanged<Object> onError,
+    VideoPlayerController? preloadedController,
+  }) {
+    return showBlurredDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => VideoProgressDialog(
+        assetPath: assetPath,
+        title: title,
+        subtitle: subtitle,
+        task: task,
+        onError: onError,
+        preloadedController: preloadedController,
+      ),
+    );
+  }
+
+  @override
+  State<VideoProgressDialog> createState() => _VideoProgressDialogState();
+}
+
+class _VideoProgressDialogState extends State<VideoProgressDialog> {
+  VideoPlayerController? _controller;
+  bool _ownsController = false;
+  bool _videoReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initVideo();
+    _runTask();
+  }
+
+  Future<void> _initVideo() async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
+    try {
+      final pre = widget.preloadedController;
+      if (pre != null) {
+        _controller = pre;
+        _ownsController = false;
+        if (!pre.value.isInitialized) {
+          await pre.initialize();
+        }
+        await pre.setLooping(true);
+        await pre.setVolume(0.0);
+        await pre.seekTo(Duration.zero);
+        await pre.play();
+        if (mounted) setState(() => _videoReady = true);
+        return;
+      }
+      final ctrl = VideoPlayerController.asset(widget.assetPath);
+      _controller = ctrl;
+      _ownsController = true;
+      await ctrl.initialize();
+      await ctrl.setLooping(true);
+      await ctrl.setVolume(0.0);
+      await ctrl.play();
+      if (mounted) setState(() => _videoReady = true);
+    } catch (_) {}
+  }
+
+  Future<void> _runTask() async {
+    try {
+      await widget.task();
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      widget.onError(e);
+      if (mounted) Navigator.of(context).pop(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_ownsController) {
+      _controller?.dispose();
+    } else {
+      _controller?.pause();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+    return PopScope(
+      canPop: false,
+      child: Center(
+        child: Container(
+          width: min(MediaQuery.of(context).size.width * 0.86, 360.0),
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 22),
+          decoration: BoxDecoration(
+            color: AppTheme.cardBg(context),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppTheme.border(context)),
+            boxShadow: [
+              BoxShadow(
+                color: accent.withValues(alpha: 0.18),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    height: 170,
+                    width: double.infinity,
+                    color: AppTheme.surfaceBg(context),
+                    child: _videoReady && _controller != null
+                        ? FittedBox(
+                            fit: BoxFit.cover,
+                            clipBehavior: Clip.hardEdge,
+                            child: SizedBox(
+                              width: _controller!.value.size.width,
+                              height: _controller!.value.size.height,
+                              child: VideoPlayer(_controller!),
+                            ),
+                          ).animate().fade(duration: 180.ms)
+                        : Center(
+                            child: CircularProgressIndicator(color: accent, strokeWidth: 2.5),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  widget.title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Outfit',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary(context),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  widget.subtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12.5,
+                    height: 1.4,
+                    color: AppTheme.textSecondary(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -7,6 +7,7 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 import '../services/backend_service.dart';
 import '../services/notification_service.dart';
 import '../services/update_service.dart';
@@ -35,6 +36,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   bool _notifPermGranted = true;
   bool _checkingUpdate = false;
   UpdateCheckResult? _updateResult;
+  double? _refreshRateHz;
 
   @override
   void initState() {
@@ -51,7 +53,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    } else if (state == AppLifecycleState.resumed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        FocusManager.instance.primaryFocus?.unfocus();
+        SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      });
       _refreshPermissionSummary();
     }
   }
@@ -59,10 +69,16 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     String ver = '';
+    double? hz;
     try {
       final info = await PackageInfo.fromPlatform();
       ver = info.version;
     } catch (_) {}
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        hz = await _nativeSettingsChannel.invokeMethod<double>('getDisplayRefreshRate');
+      } catch (_) {}
+    }
     if (!mounted) return;
     setState(() {
       _soundEnabled = prefs.getBool(NotificationService.prefSoundKey) ?? true;
@@ -71,6 +87,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
       _soundUri = prefs.getString(NotificationService.prefSoundUriKey);
       _soundName = prefs.getString(NotificationService.prefSoundNameKey) ?? 'Default System Sound';
       _version = ver;
+      _refreshRateHz = hz;
     });
     await Future.wait([
       _refreshPermissionSummary(),
@@ -261,6 +278,45 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                           ),
                         ],
                       ),
+                      if (_refreshRateHz != null && _refreshRateHz! > 0) ...[
+                        const SizedBox(height: 14),
+                        Divider(height: 1, color: AppTheme.border(context)),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Icon(Icons.speed_rounded, size: 17, color: accent),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Display Refresh Rate',
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary(context),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: accent.withValues(alpha: 0.25)),
+                              ),
+                              child: Text(
+                                '${_refreshRateHz!.round()} Hz',
+                                style: TextStyle(
+                                  fontFamily: 'Outfit',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: accent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   );
                 },
@@ -757,16 +813,27 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
     final msgCtrl = TextEditingController();
     final categories = ['New Feature', 'UI / Design', 'Bug Fix', 'Performance', 'Templates', 'Custom'];
     String selectedCategory = categories.first;
-    int rating = 5;
+    int rating = 0;
     bool sending = false;
     String? errorText;
 
-    await showBlurredDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
-          return Dialog(
+    // Pre-warm the feedback video controller while the user types so submit plays in real time.
+    VideoPlayerController? feedbackVideoCtrl;
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+      feedbackVideoCtrl = VideoPlayerController.asset('assets/feedback_loader.mp4');
+      feedbackVideoCtrl.initialize().then((_) {
+        feedbackVideoCtrl?.setLooping(true);
+        feedbackVideoCtrl?.setVolume(0.0);
+      }).catchError((_) {});
+    }
+
+    try {
+      await showBlurredDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+            return Dialog(
             backgroundColor: AppTheme.cardBg(ctx),
             insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
             shape: RoundedRectangleBorder(
@@ -943,29 +1010,51 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                                   final topic = selectedCategory == 'Custom'
                                       ? customTopicCtrl.text.trim()
                                       : selectedCategory;
-                                  if (name.isEmpty || !email.contains('@') || msg.isEmpty) {
-                                    setDialogState(() => errorText = 'Please enter your name, a valid email ID, and feedback details.');
+                                  if (name.isEmpty) {
+                                    setDialogState(() => errorText = 'Please enter your name.');
+                                    return;
+                                  }
+                                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+                                    setDialogState(() => errorText = 'Please enter a valid email address.');
                                     return;
                                   }
                                   if (selectedCategory == 'Custom' && topic.isEmpty) {
-                                    setDialogState(() => errorText = 'Please enter a custom update name.');
+                                    setDialogState(() => errorText = 'Please enter a custom update topic.');
                                     return;
                                   }
+                                  if (rating < 1) {
+                                    setDialogState(() => errorText = 'Please select a star rating before submitting.');
+                                    return;
+                                  }
+                                  if (msg.isEmpty) {
+                                    setDialogState(() => errorText = 'Please enter your feedback details.');
+                                    return;
+                                  }
+                                  FocusManager.instance.primaryFocus?.unfocus();
                                   setDialogState(() {
                                     sending = true;
                                     errorText = null;
                                   });
-                                  try {
-                                    await BackendService.submitFeedback(
+                                  String? submitError;
+                                  final ok = await VideoProgressDialog.show(
+                                    context: ctx,
+                                    assetPath: 'assets/feedback_loader.mp4',
+                                    preloadedController: feedbackVideoCtrl,
+                                    title: 'Sending Feedback...',
+                                    subtitle: 'Delivering your feedback and preparing your confirmation.',
+                                    task: () => BackendService.submitFeedback(
                                       userName: name,
                                       userEmail: email,
                                       category: topic,
                                       message: msg,
                                       rating: rating,
-                                      appVersion: _version.isNotEmpty ? _version : '4.0.1',
+                                      appVersion: _version.isNotEmpty ? _version : '4.0.4',
                                       deviceInfo: Platform.operatingSystem,
-                                    );
-                                    if (!ctx.mounted) return;
+                                    ),
+                                    onError: (e) => submitError = e.toString().replaceFirst('Exception: ', ''),
+                                  );
+                                  if (!ctx.mounted) return;
+                                  if (ok == true) {
                                     Navigator.pop(ctx);
                                     if (mounted) {
                                       AppTheme.showThemedSnackBar(
@@ -975,13 +1064,11 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                                         accentColor: AppTheme.successGreen,
                                       );
                                     }
-                                  } catch (e) {
-                                    if (ctx.mounted) {
-                                      setDialogState(() {
-                                        sending = false;
-                                        errorText = e.toString().replaceFirst('Exception: ', '');
-                                      });
-                                    }
+                                  } else {
+                                    setDialogState(() {
+                                      sending = false;
+                                      errorText = submitError ?? 'Could not send feedback right now. Please try again.';
+                                    });
                                   }
                                 },
                           icon: sending
@@ -999,6 +1086,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
         },
       ),
     );
+    } finally {
+      await feedbackVideoCtrl?.dispose();
+    }
   }
 
   Widget _buildCategorizedReleaseBody(BuildContext context, ReleaseInfo r, Color accent) {
@@ -1010,10 +1100,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
     final features = <String>[];
     final improvements = <String>[];
     for (final raw in lines) {
-      final clean = raw.replaceFirst(RegExp(r'^[-*•]\s*'), '').trim();
-      if (clean.isEmpty) continue;
-      final low = clean.toLowerCase();
-      if (low.contains('fix') ||
+      var clean = raw
+          .replaceFirst(RegExp(r'^[-*•]\s*'), '')
+          .replaceFirst(RegExp(r'^(feat|fix|perf|chore|refactor|ci|build|docs|style|test)(\([^)]*\))?:\s*', caseSensitive: false), '')
+          .trim();
+      if (clean.isEmpty || RegExp(r'^release\s+v?\d+\.\d+', caseSensitive: false).hasMatch(clean)) continue;
+      clean = clean[0].toUpperCase() + clean.substring(1);
+      final low = raw.toLowerCase();
+      if (low.startsWith('fix') ||
+          low.contains('fix') ||
           low.contains('improv') ||
           low.contains('optim') ||
           low.contains('smooth') ||
