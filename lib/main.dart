@@ -28,9 +28,15 @@ class MailFlowApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: AppTheme.themeModeNotifier,
-      builder: (context, mode, _) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        AppTheme.themeModeNotifier,
+        AppTheme.liquidGlassNotifier,
+        AppTheme.customColorNotifier,
+        AppTheme.glassOpacityNotifier,
+      ]),
+      builder: (context, _) {
+        final mode = AppTheme.themeModeNotifier.value;
         return MaterialApp(
           title: 'MailFlow',
           debugShowCheckedModeBanner: false,
