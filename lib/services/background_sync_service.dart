@@ -129,6 +129,20 @@ class BackgroundSyncService {
         existingWorkPolicy: ExistingWorkPolicy.replace,
         constraints: Constraints(networkType: NetworkType.connected),
       );
+      final estMin = email.recipients.length <= 1
+          ? 1
+          : (email.recipients.length - 1) * (email.delayMinutes > 0 ? email.delayMinutes : 1);
+      final doneAt = startDt.add(Duration(minutes: estMin, seconds: 20));
+      final doneSec = doneAt.difference(DateTime.now()).inSeconds;
+      if (doneSec > 5 && doneSec <= 7 * 86400) {
+        await Workmanager().registerOneOffTask(
+          'campaign_done_${email.id}',
+          _bgWakeTaskName,
+          initialDelay: Duration(seconds: doneSec),
+          existingWorkPolicy: ExistingWorkPolicy.replace,
+          constraints: Constraints(networkType: NetworkType.connected),
+        );
+      }
     } catch (_) {}
   }
 
@@ -137,6 +151,7 @@ class BackgroundSyncService {
     await NotificationService.cancelExactCampaignAlarms(campaignId);
     try {
       await Workmanager().cancelByUniqueName('campaign_wake_$campaignId');
+      await Workmanager().cancelByUniqueName('campaign_done_$campaignId');
     } catch (_) {}
   }
 }

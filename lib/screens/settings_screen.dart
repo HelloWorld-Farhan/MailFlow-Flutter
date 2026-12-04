@@ -632,12 +632,14 @@ class _SettingsScreenState extends State<SettingsScreen>
                                   ),
                                 ),
                                 RepaintBoundary(
-                                  key: ValueKey('tpl_preview_${contentController.text.hashCode}'),
-                                  child: SingleChildScrollView(
-                                    physics: const BouncingScrollPhysics(),
-                                    child: HtmlPreviewBox(
-                                      htmlContent: contentController.text,
-                                      minHeight: 300,
+                                  key: const ValueKey('tpl_preview'),
+                                  child: PrimaryScrollController.none(
+                                    child: SingleChildScrollView(
+                                      physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                                      child: HtmlPreviewBox(
+                                        htmlContent: contentController.text,
+                                        minHeight: 300,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -684,11 +686,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                                                     ],
                                                   ),
                                                 )
-                                              : ListView.separated(
-                                                  shrinkWrap: true,
-                                                  padding: EdgeInsets.zero,
-                                                  physics: const BouncingScrollPhysics(),
-                                                  itemCount: links.length,
+                                              : PrimaryScrollController.none(
+                                                  child: ListView.separated(
+                                                    padding: EdgeInsets.zero,
+                                                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                                                    itemCount: links.length,
                                                   separatorBuilder: (_, __) => const SizedBox(height: 8),
                                                   itemBuilder: (_, idx) {
                                                     final entry = links[idx];
@@ -812,6 +814,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                                                     );
                                                   },
                                                 ),
+                                              ),
                                   ),
                                 ],
                               ),

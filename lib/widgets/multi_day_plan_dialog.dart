@@ -1,4 +1,5 @@
 import 'dart:math' show min;
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../models/scheduled_email.dart';
 import '../services/backend_service.dart';
@@ -28,13 +29,32 @@ Future<bool?> showMultiDayPlanDialog(
   return showBlurredDialog<bool>(
     context: context,
     builder: (ctx) {
-      final expandedDays = <int>{if (initialExpandedDay != null) initialExpandedDay};
+      final initialIdx = initialExpandedDay != null
+          ? days.indexWhere((d) => d.dayNumber == initialExpandedDay)
+          : -1;
+      final expandedDays = <int>{if (initialIdx >= 0) initialIdx};
+      final dayKeys = List.generate(days.length, (_) => GlobalKey());
+      bool didAutoScroll = false;
       final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
       final maxW = min(MediaQuery.of(ctx).size.width * 0.92, 470.0);
       final maxH = MediaQuery.of(ctx).size.height * 0.80;
 
       return StatefulBuilder(
         builder: (ctx, setDialogState) {
+          if (!didAutoScroll && initialIdx >= 0) {
+            didAutoScroll = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              final targetCtx = dayKeys[initialIdx].currentContext;
+              if (targetCtx != null) {
+                Scrollable.ensureVisible(
+                  targetCtx,
+                  alignment: 0.12,
+                  duration: const Duration(milliseconds: 340),
+                  curve: Curves.easeOutCubic,
+                );
+              }
+            });
+          }
           return Center(
             child: Container(
               width: maxW,
@@ -220,6 +240,7 @@ Future<bool?> showMultiDayPlanDialog(
                           }
 
                           return Container(
+                            key: dayKeys[idx],
                             decoration: BoxDecoration(
                               color: AppTheme.surfaceBg(ctx),
                               borderRadius: BorderRadius.circular(14),
@@ -316,59 +337,86 @@ Future<bool?> showMultiDayPlanDialog(
                                     ),
                                   ),
                                 ),
-                                if (isExpanded) ...[
-                                  Divider(height: 1, color: AppTheme.border(ctx)),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-                                    child: Column(
-                                      children: day.items.map((item) {
-                                        final isSent = item.status == 'sent';
-                                        final isFailed = item.status.startsWith('failed');
-                                        final itemColor = isSent
-                                            ? AppTheme.successGreen
-                                            : (isFailed ? AppTheme.errorRed : AppTheme.textSecondary(ctx));
-                                        return Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 4),
-                                          child: Row(
-                                            children: [
-                                              Icon(
-                                                isSent
-                                                    ? Icons.check_circle_rounded
-                                                    : (isFailed ? Icons.cancel_rounded : Icons.schedule_rounded),
-                                                size: 14,
-                                                color: itemColor,
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                child: Text(
-                                                  item.email,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontFamily: 'Inter',
-                                                    fontSize: 12,
-                                                    color: AppTheme.textPrimary(ctx),
+                                ClipRect(
+                                  child: AnimatedSize(
+                                    duration: const Duration(milliseconds: 220),
+                                    curve: Curves.easeOutCubic,
+                                    child: AnimatedSwitcher(
+                                      duration: const Duration(milliseconds: 220),
+                                      switchInCurve: Curves.easeOutCubic,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      transitionBuilder: (child, anim) => AnimatedBuilder(
+                                        animation: anim,
+                                        child: child,
+                                        builder: (context, child) {
+                                          final sigma = (1.0 - anim.value) * 5.0;
+                                          return ImageFiltered(
+                                            imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                                            child: FadeTransition(opacity: anim, child: child),
+                                          );
+                                        },
+                                      ),
+                                      child: isExpanded
+                                          ? Column(
+                                              key: ValueKey('day_open_${day.dayNumber}'),
+                                              children: [
+                                                Divider(height: 1, color: AppTheme.border(ctx)),
+                                                Padding(
+                                                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                                                  child: Column(
+                                                    children: day.items.map((item) {
+                                                      final isSent = item.status == 'sent';
+                                                      final isFailed = item.status.startsWith('failed');
+                                                      final itemColor = isSent
+                                                          ? AppTheme.successGreen
+                                                          : (isFailed ? AppTheme.errorRed : AppTheme.textSecondary(ctx));
+                                                      return Padding(
+                                                        padding: const EdgeInsets.symmetric(vertical: 4),
+                                                        child: Row(
+                                                          children: [
+                                                            Icon(
+                                                              isSent
+                                                                  ? Icons.check_circle_rounded
+                                                                  : (isFailed ? Icons.cancel_rounded : Icons.schedule_rounded),
+                                                              size: 14,
+                                                              color: itemColor,
+                                                            ),
+                                                            const SizedBox(width: 8),
+                                                            Expanded(
+                                                              child: Text(
+                                                                item.email,
+                                                                maxLines: 1,
+                                                                overflow: TextOverflow.ellipsis,
+                                                                style: TextStyle(
+                                                                  fontFamily: 'Inter',
+                                                                  fontSize: 12,
+                                                                  color: AppTheme.textPrimary(ctx),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            const SizedBox(width: 8),
+                                                            if (isSent && item.sendAt != null)
+                                                              Text(
+                                                                DateHelpers.formatTime(item.sendAt!, withSeconds: true),
+                                                                style: TextStyle(
+                                                                  fontFamily: 'Inter',
+                                                                  fontSize: 11,
+                                                                  fontWeight: FontWeight.w600,
+                                                                  color: itemColor,
+                                                                ),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      );
+                                                    }).toList(),
                                                   ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              if (isSent && item.sendAt != null)
-                                                Text(
-                                                  DateHelpers.formatTime(item.sendAt!, withSeconds: true),
-                                                  style: TextStyle(
-                                                    fontFamily: 'Inter',
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: itemColor,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        );
-                                      }).toList(),
+                                              ],
+                                            )
+                                          : SizedBox.shrink(key: ValueKey('day_closed_${day.dayNumber}')),
                                     ),
                                   ),
-                                ],
+                                ),
                               ],
                             ),
                           );

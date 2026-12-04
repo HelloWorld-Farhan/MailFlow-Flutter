@@ -79,6 +79,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   bool _showUpdateCheckTick = false;
   String? _latestVersion;
   bool _bannerDismissed = false;
+  static final ValueNotifier<bool> initialSyncNotifier = ValueNotifier<bool>(true);
+  bool _checkedLaunchCompletions = false;
 
   @override
   void initState() {
@@ -314,6 +316,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _applyLoadedHistory(List<ScheduledEmail> history, int totalSent) async {
+    initialSyncNotifier.value = false;
     _historyNotifier.value = history;
     // Remove stale local drafts that already exist in Ongoing/Completed schedules.
     final activeNames = history
@@ -349,6 +352,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         if (mounted) setState(() => _latestAlert = null);
       });
     }
+    if (!_checkedLaunchCompletions) {
+      _checkedLaunchCompletions = true;
+      unawaited(_checkTodayCompletedSummary(history));
+    }
     if (_pendingLaunchCampaignId != null) {
       final targetId = _pendingLaunchCampaignId!;
       _pendingLaunchCampaignId = null;
@@ -359,6 +366,184 @@ class _DashboardScreenState extends State<DashboardScreen>
         unawaited(BackgroundSyncService.scheduleCampaignWake(item));
       }
     }
+  }
+
+  Future<void> _checkTodayCompletedSummary(List<ScheduledEmail> history) async {
+    final todayStr = DateHelpers.todayDmy();
+    final prefs = await SharedPreferences.getInstance();
+    final shownIds = (prefs.getStringList('shown_completion_popup_ids') ?? const <String>[]).toSet();
+    final completedToday = history.where((item) {
+      if (item.status != 'Success' || shownIds.contains(item.id)) return false;
+      if (item.completedAt != null) {
+        return DateHelpers.formatDmy(item.completedAt!) == todayStr;
+      }
+      return item.scheduledDate.replaceAll('-', '/') == todayStr;
+    }).toList();
+    if (completedToday.isEmpty) return;
+
+    final updatedIds = {...shownIds, ...completedToday.map((e) => e.id)}.toList();
+    if (updatedIds.length > 60) {
+      updatedIds.removeRange(0, updatedIds.length - 60);
+    }
+    await prefs.setStringList('shown_completion_popup_ids', updatedIds);
+    if (!mounted) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _showTodayCompletedSummaryDialog(completedToday);
+    });
+  }
+
+  void _showTodayCompletedSummaryDialog(List<ScheduledEmail> items) {
+    final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+    showBlurredDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppTheme.cardBg(ctx),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: AppTheme.border(ctx)),
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 440, maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: AppTheme.successGreen.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.task_alt_rounded, color: AppTheme.successGreen, size: 22),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            items.length == 1 ? 'Schedule Completed Today' : '${items.length} Schedules Completed Today',
+                            style: TextStyle(
+                              fontFamily: 'Outfit',
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary(ctx),
+                            ),
+                          ),
+                          Text(
+                            DateHelpers.todayDmy(),
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppTheme.textSecondary(ctx)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Divider(height: 1, color: AppTheme.border(ctx)),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    physics: const BouncingScrollPhysics(),
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, i) {
+                      final e = items[i];
+                      final title = (e.scheduleName?.trim().isNotEmpty ?? false)
+                          ? e.scheduleName!.trim()
+                          : (e.subject.trim().isNotEmpty ? e.subject.trim() : e.senderEmail);
+                      final doneTime = e.completedAt != null
+                          ? DateHelpers.formatTime(e.completedAt!, withSeconds: true)
+                          : e.scheduledTime;
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceBg(ctx),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.28)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    title,
+                                    style: TextStyle(
+                                      fontFamily: 'Outfit',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary(ctx),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.successGreen.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '${e.sentCount}/${e.recipients.length} sent',
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.successGreen,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${e.type} • ${e.senderEmail} • $doneTime',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 11.5,
+                                color: AppTheme.textSecondary(ctx),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  height: 44,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Got It', style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadDrafts() async {
@@ -2858,9 +3043,10 @@ class _CountdownBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<DateTime>(
-      valueListenable: nowNotifier,
-      builder: (context, now, _) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([nowNotifier, _DashboardScreenState.initialSyncNotifier]),
+      builder: (context, _) {
+        final now = nowNotifier.value;
         if (item.status == 'Success') {
           return Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -2898,7 +3084,10 @@ class _CountdownBanner extends StatelessWidget {
 
           final isDueNow = diffSec <= 0;
           final pct = isDueNow ? 1.0 : ((60 - diffSec) / 60).clamp(0.0, 1.0);
-          final label = isDueNow ? 'Starting now...' : 'Starting in ${diffSec}s';
+          final isSyncing = _DashboardScreenState.initialSyncNotifier.value;
+          final label = isDueNow
+              ? (isSyncing ? 'Syncing status...' : 'Starting now...')
+              : 'Starting in ${diffSec}s';
           return Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Column(
@@ -5984,7 +6173,11 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
             if ((todayDisabled || tmrwDisabled) && weekdayStr.isEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                'Today/Tomorrow is a weekend (Sat/Sun) — pick any weekday',
+                todayDisabled && tmrwDisabled
+                    ? 'Today ($todayDay) & Tomorrow ($tomorrowDay) are weekend off'
+                    : (todayDisabled
+                        ? 'Today ($todayDay) is weekend off'
+                        : 'Tomorrow ($tomorrowDay) is weekend off'),
                 style: TextStyle(
                   fontSize: 10.5,
                   color: AppTheme.textSecondary(context),
@@ -6323,56 +6516,81 @@ class _ResendModalState extends State<_ResendModal> {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: TextField(
-                        controller: _timeController,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [TimeInputFormatter()],
-                        decoration: const InputDecoration(
-                          hintText: 'HH:MM',
-                          prefixIcon: Icon(Icons.access_time_rounded, size: 18),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          FocusManager.instance.primaryFocus?.unfocus();
-                          setState(() => _isAm = true);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: _isAm ? AppTheme.primaryBlue : AppTheme.surfaceBg(context),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: _isAm ? AppTheme.primaryBlue : AppTheme.border(context)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: _timeController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [TimeInputFormatter()],
+                            decoration: const InputDecoration(
+                              hintText: 'HH:MM',
+                              prefixIcon: Icon(Icons.access_time_rounded, size: 18),
+                            ),
                           ),
-                          child: Center(child: Text('AM', style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, color: _isAm ? Colors.white : AppTheme.textSecondary(context)))),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          FocusManager.instance.primaryFocus?.unfocus();
-                          setState(() => _isAm = false);
-                        },
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          decoration: BoxDecoration(
-                            color: !_isAm ? AppTheme.primaryBlue : AppTheme.surfaceBg(context),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: !_isAm ? AppTheme.primaryBlue : AppTheme.border(context)),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    FocusManager.instance.primaryFocus?.unfocus();
+                                    setState(() => _isAm = true);
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: _isAm ? AppTheme.primaryBlue : AppTheme.surfaceBg(context),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: _isAm ? AppTheme.primaryBlue : AppTheme.border(context)),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        'AM',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: _isAm ? Colors.white : AppTheme.textSecondary(context),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    FocusManager.instance.primaryFocus?.unfocus();
+                                    setState(() => _isAm = false);
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: !_isAm ? AppTheme.primaryBlue : AppTheme.surfaceBg(context),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: !_isAm ? AppTheme.primaryBlue : AppTheme.border(context)),
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        'PM',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: !_isAm ? Colors.white : AppTheme.textSecondary(context),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                          child: Center(child: Text('PM', style: TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600, color: !_isAm ? Colors.white : AppTheme.textSecondary(context)))),
-                        ),
+                        ],
                       ),
                     ),
                   ],

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/scheduled_email.dart';
 import '../services/backend_service.dart';
 import '../services/storage_service.dart';
@@ -21,13 +23,15 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
   Map<String, int> _todayLimits = {};
   Map<String, Map<String, int>> _history = {};
-  String _selectedDate = 'Today'; // 'Today' | 'DD/MM/YYYY' | 'All'
+  String _selectedDate = 'Today'; // 'Total' | 'Today' | 'DD/MM/YYYY' | 'All'
   String? _openDateDropdown; // 'Previous' | 'Future' | null
   String _statusFilter = 'All'; // 'All' | 'Safe' | 'Near' | 'Full' | 'Unused'
   String? _activeChartSender;
   final TextEditingController _searchCtrl = TextEditingController();
+  int _totalDeviceSent = 0;
+  final Map<String, int> _totalBySender = {};
 
-  bool _isLoading = true;
+  bool _isLoading = false;
   Timer? _refreshTimer;
   StreamSubscription<void>? _realtimeSub;
   late AnimationController _spinController;
@@ -63,18 +67,16 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       await BackendService.warmCacheFromDisk();
       final savedHistory = await StorageService.getDailyLimitsHistory();
       final todayKey = DateHelpers.todayDmy();
-      if (mounted && _isLoading) {
+      if (mounted) {
         final cachedLimits = BackendService.cachedDailyLimits ?? savedHistory[todayKey] ?? <String, int>{};
-        if (cachedLimits.isNotEmpty || savedHistory.isNotEmpty) {
-          setState(() {
-            _todayLimits = Map<String, int>.from(cachedLimits);
-            _history = savedHistory.isNotEmpty ? savedHistory : {todayKey: _todayLimits};
-            _isLoading = false;
-          });
-        }
+        setState(() {
+          _todayLimits = Map<String, int>.from(cachedLimits);
+          _history = savedHistory.isNotEmpty ? savedHistory : {todayKey: _todayLimits};
+          _isLoading = false;
+        });
       }
     }
-    await _loadLimits(silent: !_isLoading);
+    await _loadLimits(silent: true);
   }
 
   void _scheduleMidnightReset() {
@@ -102,9 +104,9 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
     try {
       final results = await Future.wait([
-        BackendService.fetchDailyLimits(),
+        BackendService.fetchDailyLimits().timeout(const Duration(seconds: 10), onTimeout: () => <String, int>{}),
         StorageService.getSenderEmails(),
-        BackendService.fetchCampaigns().catchError((_) => <ScheduledEmail>[]),
+        BackendService.fetchCampaigns().timeout(const Duration(seconds: 10), onTimeout: () => <ScheduledEmail>[]),
         StorageService.getDailyLimitsHistory(),
       ]);
 
@@ -112,6 +114,31 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       final savedSenders = results[1] as List<String>;
       final campaigns = results[2] as List<ScheduledEmail>;
       final savedHistory = results[3] as Map<String, Map<String, int>>;
+
+      // Sum all emails sent across all campaigns & resends (including duplicates).
+      final perSenderCampaignSent = <String, int>{};
+      int campaignSentTotal = 0;
+      for (final c in campaigns) {
+        final key = c.senderEmail.trim().toLowerCase();
+        if (key.isNotEmpty) {
+          perSenderCampaignSent[key] = (perSenderCampaignSent[key] ?? 0) + c.sentCount;
+        }
+        campaignSentTotal += c.sentCount;
+      }
+      int historySentTotal = 0;
+      final perSenderHistory = <String, int>{};
+      for (final dayMap in savedHistory.values) {
+        for (final entry in dayMap.entries) {
+          historySentTotal += entry.value;
+          perSenderHistory[entry.key] = (perSenderHistory[entry.key] ?? 0) + entry.value;
+        }
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final prevDeviceTotal = prefs.getInt('total_device_emails_sent') ?? 0;
+      final deviceTotal = math.max(prevDeviceTotal, math.max(campaignSentTotal, historySentTotal));
+      if (deviceTotal > prevDeviceTotal) {
+        await prefs.setInt('total_device_emails_sent', deviceTotal);
+      }
 
       final merged = <String, int>{};
       for (final s in savedSenders) {
@@ -145,9 +172,20 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       }
 
       if (mounted) {
+        final senderTotals = <String, int>{};
+        for (final k in merged.keys) {
+          senderTotals[k] = math.max(perSenderHistory[k] ?? 0, perSenderCampaignSent[k] ?? 0);
+        }
+        for (final e in perSenderCampaignSent.entries) {
+          senderTotals[e.key] = math.max(senderTotals[e.key] ?? 0, e.value);
+        }
         setState(() {
           _todayLimits = merged;
           _history = savedHistory;
+          _totalDeviceSent = deviceTotal;
+          _totalBySender
+            ..clear()
+            ..addAll(senderTotals);
           _isLoading = false;
           _isRefreshing = false;
         });
@@ -194,6 +232,10 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   }
 
   Map<String, int> get _activeDataset {
+    if (_selectedDate == 'Total') {
+      if (_totalBySender.isNotEmpty) return _totalBySender;
+      return _todayLimits;
+    }
     if (_selectedDate == 'Today') return _todayLimits;
     if (_selectedDate == 'All') {
       final totals = <String, int>{};
@@ -252,8 +294,10 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       ..sort((a, b) => DateHelpers.parseDmy(a)!.compareTo(DateHelpers.parseDmy(b)!));
     final entries = _filteredEntries;
     final dataset = _activeDataset;
-    final totalUsed = dataset.values.fold<int>(0, (sum, v) => sum + v);
-    final isAllDays = _selectedDate == 'All';
+    final totalUsed = _selectedDate == 'Total'
+        ? math.max(_totalDeviceSent, dataset.values.fold<int>(0, (sum, v) => sum + v))
+        : dataset.values.fold<int>(0, (sum, v) => sum + v);
+    final isAllDays = _selectedDate == 'All' || _selectedDate == 'Total';
     final rawCapacity = isAllDays
         ? dataset.length * _dailyCap * math.max(1, _history.length)
         : dataset.length * _dailyCap;
@@ -345,83 +389,115 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF0EA5E9)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.primaryBlue.withValues(alpha: 0.24),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 240),
+                        switchInCurve: Curves.easeOutCubic,
+                        transitionBuilder: (child, anim) => AnimatedBuilder(
+                          animation: anim,
+                          child: child,
+                          builder: (context, child) {
+                            final sigma = (1.0 - anim.value) * 5.0;
+                            return ImageFiltered(
+                              imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                              child: FadeTransition(opacity: anim, child: child),
+                            );
+                          },
                         ),
-                        child: Row(
-                          children: [
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(begin: 0, end: capacityPct),
-                              duration: const Duration(milliseconds: 520),
-                              curve: Curves.easeOutCubic,
-                              builder: (context, val, _) => SizedBox(
-                                width: 62,
-                                height: 62,
-                                child: CustomPaint(
-                                  painter: _CapacityRingPainter(progress: val),
-                                  child: Center(
-                                    child: Text(
-                                      '${(val * 100).toStringAsFixed(0)}%',
-                                      style: const TextStyle(
-                                        fontFamily: 'Outfit',
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 14,
-                                        color: Colors.white,
+                        child: Container(
+                          key: ValueKey('kpi_${_selectedDate}_$totalUsed'),
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF0EA5E9)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.primaryBlue.withValues(alpha: 0.24),
+                                blurRadius: 16,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              if (_selectedDate == 'Total')
+                                Container(
+                                  width: 58,
+                                  height: 58,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+                                  ),
+                                  child: const Icon(Icons.all_inclusive_rounded, color: Colors.white, size: 28),
+                                )
+                              else
+                                TweenAnimationBuilder<double>(
+                                  tween: Tween(begin: 0, end: capacityPct),
+                                  duration: const Duration(milliseconds: 520),
+                                  curve: Curves.easeOutCubic,
+                                  builder: (context, val, _) => SizedBox(
+                                    width: 66,
+                                    height: 66,
+                                    child: CustomPaint(
+                                      painter: _CapacityRingPainter(progress: val),
+                                      child: Center(
+                                        child: Text(
+                                          '${(val * 100).toStringAsFixed(0)}%',
+                                          style: const TextStyle(
+                                            fontFamily: 'Outfit',
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 13.5,
+                                            color: Colors.white,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _selectedDate == 'Today'
-                                        ? 'Today Quota (Sent + Reserved)'
-                                        : (_selectedDate == 'All' ? 'All Saved Days' : 'Quota on $_selectedDate'),
-                                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, color: Colors.white70),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '$totalUsed / $rawCapacity',
-                                    style: const TextStyle(
-                                      fontFamily: 'Outfit',
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _selectedDate == 'Total'
+                                          ? 'Total Emails Sent (All Time • Incl. Resends)'
+                                          : (_selectedDate == 'Today'
+                                              ? 'Today Quota (Sent + Reserved)'
+                                              : (_selectedDate == 'All' ? 'All Saved Days' : 'Quota on $_selectedDate')),
+                                      style: const TextStyle(fontFamily: 'Inter', fontSize: 11, color: Colors.white70),
                                     ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: [
-                                      _kpiBadge('$remainingTotal left'),
-                                      _kpiBadge('${dataset.length} accounts'),
-                                      _kpiBadge('${safeCount + nearCount + fullCount} active'),
-                                    ],
-                                  ),
-                                ],
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _selectedDate == 'Total'
+                                          ? '$totalUsed sent'
+                                          : '$totalUsed / $rawCapacity',
+                                      style: const TextStyle(
+                                        fontFamily: 'Outfit',
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        if (_selectedDate != 'Total') _kpiBadge('$remainingTotal left'),
+                                        _kpiBadge('${dataset.length} accounts'),
+                                        _kpiBadge('${safeCount + nearCount + fullCount} active'),
+                                      ],
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -512,6 +588,16 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                             scrollDirection: Axis.horizontal,
                             child: Row(
                               children: [
+                                _dateFilterChip(
+                                  context,
+                                  label: 'Total Sent ($_totalDeviceSent)',
+                                  selected: _selectedDate == 'Total',
+                                  onTap: () => setState(() {
+                                    _selectedDate = 'Total';
+                                    _openDateDropdown = null;
+                                  }),
+                                ),
+                                const SizedBox(width: 6),
                                 _dateDropdownChip(
                                   context,
                                   label: previousDates.contains(_selectedDate)
@@ -1118,8 +1204,7 @@ class _HoverableQuotaCardState extends State<_HoverableQuotaCard> {
                                 fontSize: 14,
                                 color: AppTheme.textPrimary(context),
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              softWrap: true,
                             ),
                             Text(
                               limitReached

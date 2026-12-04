@@ -517,6 +517,39 @@ class NotificationService {
     );
   }
 
+  static Future<void> _zonedScheduleWithFallback({
+    required int id,
+    required String title,
+    required String body,
+    required tz.TZDateTime scheduledDate,
+    required NotificationDetails details,
+    required String payload,
+  }) async {
+    try {
+      await _notificationsPlugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: scheduledDate,
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        payload: payload,
+      );
+    } catch (_) {
+      try {
+        await _notificationsPlugin.zonedSchedule(
+          id: id,
+          title: title,
+          body: body,
+          scheduledDate: scheduledDate,
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: payload,
+        );
+      } catch (_) {}
+    }
+  }
+
   /// Schedules exact OS-level AlarmManager notifications (60s before start & at start)
   /// so alerts fire on time even when the app is completely closed or in Doze mode.
   static Future<void> scheduleExactCampaignAlarms(
@@ -524,6 +557,8 @@ class NotificationService {
     DateTime startDt,
   ) async {
     if (!_isAndroid || email.status != 'Scheduled') return;
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await initialize();
     final now = DateTime.now();
     final name = _labelFor(email);
@@ -532,13 +567,16 @@ class NotificationService {
 
     final startDetails = NotificationDetails(
       android: AndroidNotificationDetails(
-        'mailflow_sending_start',
+        _channelId('mailflow_sending_start', prefs.sound ? prefs.soundUri : null),
         'Mail Sending Started',
         channelDescription: 'Plays system sound when automated email sending begins',
         importance: Importance.max,
         priority: Priority.high,
-        playSound: true,
-        enableVibration: true,
+        playSound: prefs.sound,
+        sound: (prefs.sound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
+        enableVibration: prefs.vibration,
         ongoing: false,
         autoCancel: true,
         color: _notifAccentColor,
@@ -546,31 +584,25 @@ class NotificationService {
     );
 
     if (preStartAt.isAfter(now.add(const Duration(seconds: 5)))) {
-      try {
-        await _notificationsPlugin.zonedSchedule(
-          id: _preStartAlarmId(email.id),
-          title: 'Starting Soon: $name (60s)',
-          body: 'Starts in 60s • $total recipient${total == 1 ? '' : 's'}',
-          scheduledDate: tz.TZDateTime.from(preStartAt.toUtc(), tz.UTC),
-          notificationDetails: startDetails,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          payload: email.id,
-        );
-      } catch (_) {}
+      await _zonedScheduleWithFallback(
+        id: _preStartAlarmId(email.id),
+        title: 'Starting Soon: $name (60s)',
+        body: 'Starts in 60s • $total recipient${total == 1 ? '' : 's'}',
+        scheduledDate: tz.TZDateTime.from(preStartAt.toUtc(), tz.UTC),
+        details: startDetails,
+        payload: email.id,
+      );
     }
 
     if (startDt.isAfter(now.add(const Duration(seconds: 5)))) {
-      try {
-        await _notificationsPlugin.zonedSchedule(
-          id: _startAlarmId(email.id),
-          title: 'Sending Started: $name',
-          body: 'Sending to $total recipient${total == 1 ? '' : 's'} • ${email.senderEmail}',
-          scheduledDate: tz.TZDateTime.from(startDt.toUtc(), tz.UTC),
-          notificationDetails: startDetails,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          payload: email.id,
-        );
-      } catch (_) {}
+      await _zonedScheduleWithFallback(
+        id: _startAlarmId(email.id),
+        title: 'Sending Started: $name',
+        body: 'Sending to $total recipient${total == 1 ? '' : 's'} • ${email.senderEmail}',
+        scheduledDate: tz.TZDateTime.from(startDt.toUtc(), tz.UTC),
+        details: startDetails,
+        payload: email.id,
+      );
     }
   }
 
