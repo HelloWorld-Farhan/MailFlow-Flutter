@@ -108,7 +108,11 @@ class StorageService {
       saveContacts(newEmails, source: source);
 
   /// Saves emails normalized to lowercase and tags each with its source (`Single`, `Multiple`, `PDF`) and date.
-  static Future<void> saveContacts(List<String> newEmails, {required String source}) async {
+  static Future<void> saveContacts(
+    List<String> newEmails, {
+    required String source,
+    String? dateDmy,
+  }) async {
     if (newEmails.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     final contacts = (prefs.getStringList(_contactsKey) ?? []).map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
@@ -137,14 +141,16 @@ class StorageService {
       }
     }
     final now = DateTime.now();
-    final today = DateHelpers.todayDmy();
+    final effectiveDate = (dateDmy != null && dateDmy.trim().isNotEmpty)
+        ? dateDmy.trim().replaceAll('-', '/')
+        : DateHelpers.todayDmy();
     final nowTime = DateHelpers.formatTime(now);
     for (final raw in newEmails) {
       final email = raw.trim().toLowerCase();
       if (email.isEmpty) continue;
       contacts.add(email);
       meta.putIfAbsent(email, () => <String>{}).add(source);
-      dates[email] = today;
+      dates[email] = effectiveDate;
       times[email] = nowTime;
     }
     await prefs.setStringList(_contactsKey, contacts.toList());

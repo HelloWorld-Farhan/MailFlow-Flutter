@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'dashboard_screen.dart';
+import '../models/scheduled_email.dart';
+import '../services/backend_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_widgets.dart';
 
@@ -31,13 +34,23 @@ class _SplashScreenState extends State<SplashScreen>
       duration: const Duration(milliseconds: 3000),
     )..repeat();
 
-    Future.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) {
-        Navigator.of(context).pushReplacement(
-          BlurredPageRoute(builder: (_) => const DashboardScreen()),
-        );
-      }
-    });
+    _preloadAndNavigate();
+  }
+
+  Future<void> _preloadAndNavigate() async {
+    await Future.wait([
+      Future.delayed(const Duration(milliseconds: 1100)),
+      Future.wait([
+        BackendService.warmCacheFromDisk(),
+        BackendService.fetchCampaigns().catchError((_) => <ScheduledEmail>[]),
+        BackendService.fetchDailyLimits().catchError((_) => <String, int>{}),
+      ]).timeout(const Duration(milliseconds: 2400), onTimeout: () => <Object>[]),
+    ]);
+    if (mounted) {
+      Navigator.of(context).pushReplacement(
+        BlurredPageRoute(builder: (_) => const DashboardScreen()),
+      );
+    }
   }
 
   @override

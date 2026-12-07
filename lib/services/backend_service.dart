@@ -10,7 +10,7 @@ import 'app_config.dart';
 import 'background_sync_service.dart';
 import 'storage_service.dart';
 
-enum CloudStatus { connecting, connected, offline }
+enum CloudStatus { connecting, connected, slow, offline }
 
 class MultiDayPlanItem {
   final String email;
@@ -44,6 +44,8 @@ class BackendService {
   static final ValueNotifier<CloudStatus> cloudStatus =
       ValueNotifier<CloudStatus>(CloudStatus.connecting);
   static String? lastCloudError;
+  static int lastLatencyMs = 0;
+  static Timer? _healthPollTimer;
   static final StreamController<void> _changesController =
       StreamController<void>.broadcast();
   static Stream<void> get onDataChanged => _changesController.stream;
@@ -166,16 +168,27 @@ class BackendService {
     }
   }
 
-  /// Checks Worker health and ensures Realtime socket is connected.
+  /// Checks Worker health, measures round-trip latency (`slow` vs `connected` vs `offline`),
+  /// and ensures Realtime socket is connected.
   static Future<bool> verifyCloudConnection() async {
-    cloudStatus.value = CloudStatus.connecting;
+    if (cloudStatus.value == CloudStatus.offline) {
+      cloudStatus.value = CloudStatus.connecting;
+    }
+    final sw = Stopwatch()..start();
     try {
       await checkHealth();
+      sw.stop();
+      lastLatencyMs = sw.elapsedMilliseconds;
+      lastCloudError = null;
+      cloudStatus.value = lastLatencyMs > 1800 ? CloudStatus.slow : CloudStatus.connected;
       if (_socket == null) {
         await _connectSocket();
       }
       return true;
-    } catch (_) {
+    } catch (e) {
+      sw.stop();
+      lastCloudError = e.toString();
+      cloudStatus.value = CloudStatus.offline;
       return false;
     }
   }
@@ -696,6 +709,10 @@ class BackendService {
     _realtimeWanted = true;
     cloudStatus.value = CloudStatus.connecting;
     unawaited(verifyCloudConnection());
+    _healthPollTimer?.cancel();
+    _healthPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_realtimeWanted) unawaited(verifyCloudConnection());
+    });
     if (!kIsWeb) {
       await _connectSocket();
     }
@@ -703,6 +720,7 @@ class BackendService {
 
   static Future<void> stopRealtime() async {
     _realtimeWanted = false;
+    _healthPollTimer?.cancel();
     _heartbeatTimer?.cancel();
     _reconnectTimer?.cancel();
     _realtimeDebounce?.cancel();
@@ -760,9 +778,9 @@ class BackendService {
             final event = msg['event'];
             if (event == 'phx_reply' && msg['payload']?['status'] == 'ok') {
               lastCloudError = null;
-              cloudStatus.value = CloudStatus.connected;
+              cloudStatus.value = lastLatencyMs > 1800 ? CloudStatus.slow : CloudStatus.connected;
             } else if (event == 'postgres_changes') {
-              cloudStatus.value = CloudStatus.connected;
+              cloudStatus.value = lastLatencyMs > 1800 ? CloudStatus.slow : CloudStatus.connected;
               _realtimeDebounce?.cancel();
               _realtimeDebounce = Timer(const Duration(milliseconds: 120), () {
                 _changesController.add(null);

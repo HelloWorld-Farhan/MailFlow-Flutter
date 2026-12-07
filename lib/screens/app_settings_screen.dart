@@ -1545,47 +1545,37 @@ class _LiveRefreshRateBadge extends StatefulWidget {
   State<_LiveRefreshRateBadge> createState() => _LiveRefreshRateBadgeState();
 }
 
-class _LiveRefreshRateBadgeState extends State<_LiveRefreshRateBadge> with SingleTickerProviderStateMixin {
-  late final Ticker _ticker;
+class _LiveRefreshRateBadgeState extends State<_LiveRefreshRateBadge> with WidgetsBindingObserver {
   final ValueNotifier<int> _hz = ValueNotifier<int>(60);
-  Duration _windowStart = Duration.zero;
-  int _frameCount = 0;
-  bool _seeded = false;
 
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker((elapsed) {
-      if (_windowStart == Duration.zero) {
-        _windowStart = elapsed;
-        _frameCount = 0;
-        return;
-      }
-      _frameCount++;
-      final dtMs = (elapsed - _windowStart).inMilliseconds;
-      if (dtMs >= 500 && _frameCount > 0) {
-        final measured = (_frameCount * 1000 / dtMs).round().clamp(1, 240);
-        if (_hz.value != measured) _hz.value = measured;
-        _windowStart = elapsed;
-        _frameCount = 0;
-      }
-    });
-    _ticker.start();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _syncRefreshRate() {
+    if (!mounted) return;
+    final displayHz = View.of(context).display.refreshRate.round();
+    if (displayHz > 0 && _hz.value != displayHz) {
+      _hz.value = displayHz;
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_seeded) {
-      _seeded = true;
-      final displayHz = View.of(context).display.refreshRate.round();
-      if (displayHz > 0) _hz.value = displayHz;
-    }
+    _syncRefreshRate();
+  }
+
+  @override
+  void didChangeMetrics() {
+    _syncRefreshRate();
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
+    WidgetsBinding.instance.removeObserver(this);
     _hz.dispose();
     super.dispose();
   }

@@ -372,18 +372,44 @@ class _DashboardScreenState extends State<DashboardScreen>
     final todayStr = DateHelpers.todayDmy();
     final prefs = await SharedPreferences.getInstance();
     final shownIds = (prefs.getStringList('shown_completion_popup_ids') ?? const <String>[]).toSet();
-    final completedToday = history.where((item) {
-      if (item.status != 'Success' || shownIds.contains(item.id)) return false;
-      if (item.completedAt != null) {
-        return DateHelpers.formatDmy(item.completedAt!) == todayStr;
+    final completedToday = <({ScheduledEmail email, String dayNote})>[];
+
+    for (final item in history) {
+      if (item.status == 'Success') {
+        final key = '${item.id}_done';
+        if (shownIds.contains(key)) continue;
+        final isToday = item.completedAt != null
+            ? DateHelpers.formatDmy(item.completedAt!) == todayStr
+            : item.scheduledDate.replaceAll('-', '/') == todayStr;
+        if (isToday) {
+          completedToday.add((email: item, dayNote: 'Completed (${item.sentCount}/${item.recipients.length})'));
+        }
+      } else if (item.type == 'PDF' && item.dailyLimit > 0 && item.recipients.length > item.dailyLimit) {
+        final days = BackendService.buildMultiDayPlan(item);
+        for (final d in days) {
+          if (d.dateDmy == todayStr && d.items.isNotEmpty && d.sentCount >= d.items.length) {
+            final key = '${item.id}_day${d.dayNumber}';
+            if (!shownIds.contains(key)) {
+              final remainingDays = days.where((x) => x.dayNumber > d.dayNumber).length;
+              final note = remainingDays > 0
+                  ? 'Day ${d.dayNumber} completed • $remainingDays day${remainingDays == 1 ? '' : 's'} remaining'
+                  : 'All ${days.length} days completed';
+              completedToday.add((email: item, dayNote: note));
+            }
+          }
+        }
       }
-      return item.scheduledDate.replaceAll('-', '/') == todayStr;
-    }).toList();
+    }
     if (completedToday.isEmpty) return;
 
-    final updatedIds = {...shownIds, ...completedToday.map((e) => e.id)}.toList();
-    if (updatedIds.length > 60) {
-      updatedIds.removeRange(0, updatedIds.length - 60);
+    final newKeys = completedToday.map((c) {
+      if (c.email.status == 'Success') return '${c.email.id}_done';
+      final dayMatch = RegExp(r'Day (\d+)').firstMatch(c.dayNote);
+      return '${c.email.id}_day${dayMatch?.group(1) ?? todayStr}';
+    });
+    final updatedIds = {...shownIds, ...newKeys}.toList();
+    if (updatedIds.length > 80) {
+      updatedIds.removeRange(0, updatedIds.length - 80);
     }
     await prefs.setStringList('shown_completion_popup_ids', updatedIds);
     if (!mounted) return;
@@ -394,7 +420,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     });
   }
 
-  void _showTodayCompletedSummaryDialog(List<ScheduledEmail> items) {
+  void _showTodayCompletedSummaryDialog(List<({ScheduledEmail email, String dayNote})> items) {
     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
     showBlurredDialog(
       context: context,
@@ -461,7 +487,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                     itemCount: items.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
-                      final e = items[i];
+                      final entry = items[i];
+                      final e = entry.email;
                       final title = (e.scheduleName?.trim().isNotEmpty ?? false)
                           ? e.scheduleName!.trim()
                           : (e.subject.trim().isNotEmpty ? e.subject.trim() : e.senderEmail);
@@ -498,10 +525,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
-                                    '${e.sentCount}/${e.recipients.length} sent',
+                                    entry.dayNote,
                                     style: const TextStyle(
                                       fontFamily: 'Inter',
-                                      fontSize: 11,
+                                      fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
                                       color: AppTheme.successGreen,
                                     ),
@@ -827,16 +854,29 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   void _showAllContacts() async {
-    // Backfill recipients from existing schedules so Single / Multiple / PDF filters stay complete.
-    final Map<String, List<String>> byType = {};
+    // Only backfill contacts that do not already have a saved entry, preserving their original schedule date.
+    final existing = await StorageService.getContactsWithSources();
+    final existingEmails = existing.map((c) => c.email.toLowerCase()).toSet();
+    final Map<(String, String), List<String>> missingByTypeAndDate = {};
     for (final item in _history) {
       if (item.recipients.isEmpty) continue;
-      byType.putIfAbsent(item.type, () => []).addAll(item.recipients);
+      final itemDate = (item.createdAt != null && item.createdAt!.trim().isNotEmpty)
+          ? item.createdAt!.trim()
+          : item.scheduledDate;
+      for (final r in item.recipients) {
+        final norm = r.trim().toLowerCase();
+        if (norm.isNotEmpty && !existingEmails.contains(norm)) {
+          existingEmails.add(norm);
+          missingByTypeAndDate.putIfAbsent((item.type, itemDate), () => []).add(norm);
+        }
+      }
     }
-    for (final entry in byType.entries) {
-      await StorageService.saveContacts(entry.value, source: entry.key);
+    for (final entry in missingByTypeAndDate.entries) {
+      await StorageService.saveContacts(entry.value, source: entry.key.$1, dateDmy: entry.key.$2);
     }
-    final contacts = await StorageService.getContactsWithSources();
+    final contacts = missingByTypeAndDate.isEmpty
+        ? existing
+        : await StorageService.getContactsWithSources();
     if (!mounted) return;
     showBlurredDialog(
       context: context,
@@ -1047,7 +1087,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   builder: (context, status, _) {
                     final dotColor = status == CloudStatus.connected
                         ? AppTheme.successGreen
-                        : (status == CloudStatus.connecting
+                        : (status == CloudStatus.connecting || status == CloudStatus.slow
                             ? AppTheme.warningAmber
                             : AppTheme.errorRed);
                     return Stack(
@@ -1090,13 +1130,20 @@ class _DashboardScreenState extends State<DashboardScreen>
                     final ok = await BackendService.verifyCloudConnection();
                     if (ok) await _loadHistory();
                     if (!mounted) return;
+                    final st = BackendService.cloudStatus.value;
                     AppTheme.showThemedSnackBar(
                       context,
-                      ok
-                          ? 'Cloud connected (24/7 Realtime active)'
-                          : 'Cloud offline — connect to the internet to sync',
-                      icon: ok ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                      accentColor: ok ? AppTheme.successGreen : AppTheme.errorRed,
+                      st == CloudStatus.connected
+                          ? 'Cloud connected (Realtime active)'
+                          : (st == CloudStatus.slow
+                              ? 'Net speed is slow — Cloud connected with high latency'
+                              : 'No internet connection — connect to sync'),
+                      icon: st == CloudStatus.connected
+                          ? Icons.cloud_done_rounded
+                          : (st == CloudStatus.slow ? Icons.network_check_rounded : Icons.cloud_off_rounded),
+                      accentColor: st == CloudStatus.connected
+                          ? AppTheme.successGreen
+                          : (st == CloudStatus.slow ? AppTheme.warningAmber : AppTheme.errorRed),
                     );
                   }
                   if (val == 'contacts') _showAllContacts();
@@ -1110,19 +1157,24 @@ class _DashboardScreenState extends State<DashboardScreen>
                       valueListenable: BackendService.cloudStatus,
                       builder: (context, status, _) {
                         final isConnected = status == CloudStatus.connected;
+                        final isSlow = status == CloudStatus.slow;
                         final isConnecting = status == CloudStatus.connecting;
                         final clr = isConnected
                             ? AppTheme.successGreen
-                            : (isConnecting ? AppTheme.warningAmber : AppTheme.errorRed);
+                            : ((isConnecting || isSlow) ? AppTheme.warningAmber : AppTheme.errorRed);
                         final text = isConnected
                             ? 'Cloud Connected'
-                            : (isConnecting ? 'Connecting...' : 'Cloud Offline (Tap)');
+                            : (isSlow
+                                ? 'Net Speed Slow (${BackendService.lastLatencyMs}ms)'
+                                : (isConnecting ? 'Connecting...' : 'Cloud Offline (Tap)'));
                         return Row(
                           children: [
                             Icon(
                               isConnected
                                   ? Icons.cloud_done_rounded
-                                  : (isConnecting ? Icons.cloud_sync_rounded : Icons.cloud_off_rounded),
+                                  : (isSlow
+                                      ? Icons.network_check_rounded
+                                      : (isConnecting ? Icons.cloud_sync_rounded : Icons.cloud_off_rounded)),
                               color: clr,
                               size: 18,
                             ),
@@ -1735,6 +1787,39 @@ class _EmailCard extends StatelessWidget {
   bool get _isPdfCampaign => item.type == 'PDF' && item.dailyLimit > 0;
   bool get _isPausable => !_isSuccess && !_isFailed;
 
+  Widget _buildStatusIconBox(BuildContext context, Color clr) {
+    final isDark = AppTheme.isDark(context);
+    final String assetPath;
+    if (_isActive) {
+      assetPath = 'assets/icons/email_ongoing.gif';
+    } else if (item.type == 'PDF') {
+      assetPath = _isSuccess ? 'assets/icons/pdf_completed.gif' : 'assets/icons/email_completed.gif';
+    } else {
+      assetPath = _isSuccess ? 'assets/icons/email_completed.gif' : 'assets/icons/email_pending.gif';
+    }
+    return Container(
+      width: 44,
+      height: 44,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: isDark ? Colors.white.withValues(alpha: 0.92) : clr.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: isDark ? clr.withValues(alpha: 0.45) : clr.withValues(alpha: 0.22),
+          width: 1,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(9),
+        child: Image.asset(
+          assetPath,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final clr = _statusColor();
@@ -1784,17 +1869,7 @@ class _EmailCard extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 44, height: 44,
-                      decoration: BoxDecoration(
-                        color: clr.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(13),
-                      ),
-                      child: Icon(
-                        item.type == 'PDF' ? Icons.picture_as_pdf_rounded : Icons.email_rounded,
-                        color: clr, size: 22,
-                      ),
-                    ),
+                    _buildStatusIconBox(context, clr),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -1936,13 +2011,40 @@ class _EmailCard extends StatelessWidget {
                 if (nowNotifier != null)
                   _CountdownBanner(item: item, nowNotifier: nowNotifier!),
                 // Progress bar for active or multi-day PDF campaigns
-                if ((_isPdfCampaign || _isActive) && !_isSuccess && total > 0) ...[
+                if (_isSuccess && total > 1) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(Icons.check_circle_rounded, size: 14, color: AppTheme.successGreen),
+                      const SizedBox(width: 5),
+                      Text(
+                        '$sent / $total completed',
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.successGreen,
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else if ((_isPdfCampaign || _isActive) && !_isSuccess && total > 0) ...[
                   const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('$sent / $total sent', style: TextStyle(fontFamily: 'Inter', fontSize: 11, color: clr, fontWeight: FontWeight.w600)),
-                      Text('${(progress * 100).toStringAsFixed(1)}%', style: TextStyle(fontFamily: 'Inter', fontSize: 11, color: clr)),
+                      Expanded(
+                        child: Text(
+                          _isActive
+                              ? '$sent / $total sent • ${(total - sent).clamp(0, total)} left • #${(sent + 1).clamp(1, total)} ongoing'
+                              : '$sent / $total sent • ${(total - sent).clamp(0, total)} left',
+                          style: TextStyle(fontFamily: 'Inter', fontSize: 11, color: clr, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('${(progress * 100).toStringAsFixed(1)}%', style: TextStyle(fontFamily: 'Inter', fontSize: 11, color: clr, fontWeight: FontWeight.w700)),
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -2041,6 +2143,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   late List<SavedContact> _contacts;
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedFilter = 'All'; // All | Single | Multiple | PDF
+  String _selectedDateFilter = 'All Dates';
   String _sortMode = 'Recent'; // Recent | A-Z | Z-A
 
   @override
@@ -2139,11 +2242,31 @@ class _ContactsDialogState extends State<_ContactsDialog> {
     }
   }
 
+  List<String> get _availableDates {
+    final keys = _contacts
+        .map((c) => (c.savedDate != null && c.savedDate!.trim().isNotEmpty) ? c.savedDate!.trim() : 'Earlier')
+        .toSet()
+        .toList();
+    keys.sort((a, b) {
+      final da = a == 'Earlier' ? null : DateHelpers.parseDmy(a);
+      final db = b == 'Earlier' ? null : DateHelpers.parseDmy(b);
+      if (da == null && db == null) return a.compareTo(b);
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return db.compareTo(da);
+    });
+    return ['All Dates', ...keys];
+  }
+
   List<SavedContact> get _filteredContacts {
     final query = _searchCtrl.text.trim().toLowerCase();
     final filtered = _contacts.where((c) {
       if (_selectedFilter != 'All' && !c.sources.contains(_selectedFilter)) {
         return false;
+      }
+      if (_selectedDateFilter != 'All Dates') {
+        final cDate = (c.savedDate != null && c.savedDate!.trim().isNotEmpty) ? c.savedDate!.trim() : 'Earlier';
+        if (cDate != _selectedDateFilter) return false;
       }
       if (query.isNotEmpty && !c.email.contains(query)) {
         return false;
@@ -2568,6 +2691,35 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                         side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
                         showCheckmark: false,
                         onSelected: (_) => setState(() => _selectedFilter = f),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _availableDates.map((dKey) {
+                    final selected = _selectedDateFilter == dKey;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(
+                          dKey,
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? Colors.white : AppTheme.textPrimary(context),
+                          ),
+                        ),
+                        selected: selected,
+                        selectedColor: accent,
+                        backgroundColor: AppTheme.surfaceBg(context),
+                        side: BorderSide(color: selected ? accent : AppTheme.border(context)),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _selectedDateFilter = dKey),
                       ),
                     );
                   }).toList(),
@@ -3044,7 +3196,11 @@ class _CountdownBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([nowNotifier, _DashboardScreenState.initialSyncNotifier]),
+      animation: Listenable.merge([
+        nowNotifier,
+        _DashboardScreenState.initialSyncNotifier,
+        BackendService.cloudStatus,
+      ]),
       builder: (context, _) {
         final now = nowNotifier.value;
         if (item.status == 'Success') {
@@ -3085,8 +3241,16 @@ class _CountdownBanner extends StatelessWidget {
           final isDueNow = diffSec <= 0;
           final pct = isDueNow ? 1.0 : ((60 - diffSec) / 60).clamp(0.0, 1.0);
           final isSyncing = _DashboardScreenState.initialSyncNotifier.value;
-          final label = isDueNow
-              ? (isSyncing ? 'Syncing status...' : 'Starting now...')
+          final netStatus = BackendService.cloudStatus.value;
+          final Color bannerColor = (isDueNow && netStatus == CloudStatus.offline)
+              ? AppTheme.errorRed
+              : AppTheme.warningAmber;
+          final String label = isDueNow
+              ? (netStatus == CloudStatus.offline
+                  ? 'No internet connection — waiting to send'
+                  : (netStatus == CloudStatus.slow
+                      ? 'Net speed is slow — syncing...'
+                      : (isSyncing ? 'Syncing status...' : 'Starting now...')))
               : 'Starting in ${diffSec}s';
           return Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -3095,15 +3259,23 @@ class _CountdownBanner extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.timer_rounded, size: 14, color: AppTheme.warningAmber),
+                    Icon(
+                      (isDueNow && netStatus == CloudStatus.offline)
+                          ? Icons.wifi_off_rounded
+                          : Icons.timer_rounded,
+                      size: 14,
+                      color: bannerColor,
+                    ),
                     const SizedBox(width: 5),
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.warningAmber,
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: bannerColor,
+                        ),
                       ),
                     ),
                   ],
@@ -3113,8 +3285,8 @@ class _CountdownBanner extends StatelessWidget {
                   borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
                     value: isDueNow ? null : pct,
-                    backgroundColor: AppTheme.warningAmber.withValues(alpha: 0.16),
-                    valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.warningAmber),
+                    backgroundColor: bannerColor.withValues(alpha: 0.16),
+                    valueColor: AlwaysStoppedAnimation<Color>(bannerColor),
                     minHeight: 4,
                   ),
                 ),
@@ -3745,6 +3917,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
   TemplateItem? _selectedBody;
 
   List<TextEditingController> _emailControllers = [TextEditingController()];
+  List<FocusNode> _emailFocusNodes = [FocusNode()];
   String? _pdfPath;
   List<String> _pdfEmails = [];
   final List<({String name, List<String> emails})> _uploadedSources = [];
@@ -3842,6 +4015,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
         _emailControllers = e.recipients.isNotEmpty
             ? e.recipients.map((r) => TextEditingController(text: r)).toList()
             : [TextEditingController()];
+        _emailFocusNodes = List.generate(_emailControllers.length, (_) => FocusNode());
       } else if (_sendType == 'PDF') {
         _pdfPath = e.pdfName ?? (e.recipients.isNotEmpty ? 'Extracted (${e.recipients.length} emails)' : null);
         _pdfEmails = List<String>.from(e.recipients);
@@ -4006,6 +4180,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
     _scheduleNameController.dispose();
     _addPdfEmailController.dispose();
     for (var c in _emailControllers) c.dispose();
+    for (var f in _emailFocusNodes) f.dispose();
     for (var c in _pdfEmailControllers) c.dispose();
     _subjectController.dispose();
     _bodyController.dispose();
@@ -4320,20 +4495,27 @@ class _ScheduleModalState extends State<_ScheduleModal>
     }
 
     List<String> recipients = [];
+    final seenRecipients = <String>{};
     if (_sendType == 'PDF') {
       if (_isPdfEmailEditing && !_syncPdfEdits()) return;
       if (_pdfEmails.isEmpty) { _showMsg('recipient', 'No emails extracted from PDF.'); return; }
-      recipients = _pdfEmails.toSet().toList();
+      for (final raw in _pdfEmails) {
+        final norm = raw.trim().toLowerCase();
+        if (norm.isNotEmpty && seenRecipients.add(norm)) recipients.add(norm);
+      }
     } else {
       for (var c in _emailControllers) {
-        final e = c.text.trim();
+        final e = c.text.trim().toLowerCase();
         if (e.isNotEmpty) {
-          if (!_isValidEmail(e)) { _showMsg('recipient', 'Invalid email: $e'); return; }
-          recipients.add(e);
+          if (!_isValidEmail(e)) { _showMsg('recipient', 'Please enter a valid email address: $e'); return; }
+          if (seenRecipients.add(e)) recipients.add(e);
         }
       }
-      recipients = recipients.toSet().toList();
       if (recipients.isEmpty) { _showMsg('recipient', 'Add at least one recipient.'); return; }
+      if (_sendType == 'Multiple' && recipients.length > 50) {
+        _showMultipleLimitPopup();
+        return;
+      }
       final remainingForDate = (50 - _currentSenderUsage).clamp(0, 50);
       if (recipients.length > remainingForDate) {
         _showMsg('recipient', 'Only $remainingForDate of 50 slots remaining for $sender on $selectedDate.');
@@ -4377,7 +4559,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       if (_selectedSubject == null) { _showMsg('subject', 'Please select a saved subject.'); return; }
       if (_selectedBody == null) { _showMsg('body', 'Please select a saved body.'); return; }
     }
-    unawaited(StorageService.saveContacts(recipients, source: _sendType));
+    unawaited(StorageService.saveContacts(recipients, source: _sendType, dateDmy: selectedDate));
 
     final dailyLimit = _sendType == 'PDF' ? (int.tryParse(_dailyLimitController.text.trim()) ?? 40) : 0;
     final newEmail = ScheduledEmail(
@@ -4447,7 +4629,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       if (ok == true) {
         if (mounted) Navigator.pop(context, true);
       } else if (submitError != null) {
-        _showMsg('date', 'Backend error: $submitError');
+        _showMsg('date', _cleanUserError(submitError!));
       }
     } catch (e) {
       _showMsg('date', 'Backend error: $e');
@@ -4718,6 +4900,92 @@ class _ScheduleModalState extends State<_ScheduleModal>
     );
     await StorageService.saveDraft(draft);
     widget.onDraftChanged?.call();
+  }
+
+  String _cleanUserError(Object e) {
+    final raw = e.toString().replaceFirst('Exception: ', '').trim();
+    final low = raw.toLowerCase();
+    if (low.contains('socketexception') ||
+        low.contains('clientexception') ||
+        low.contains('failed host lookup') ||
+        low.contains('timeout')) {
+      return 'No internet connection or slow network. Please check your connection and try again.';
+    }
+    return raw.isEmpty ? 'Unable to complete request. Please try again.' : raw;
+  }
+
+  void _showMultipleLimitPopup() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    showBlurredDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.cardBg(ctx),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: AppTheme.border(ctx)),
+        ),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.warningAmber.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.info_outline_rounded, color: AppTheme.warningAmber, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '50 Email Daily Limit',
+                style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700, fontSize: 17, color: AppTheme.textPrimary(ctx)),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Multiple mode supports up to 50 unique recipients for a single day.\n\nTo send to more than 50 recipients or across multiple days, please upload a PDF, Word, or image file.',
+          style: TextStyle(fontFamily: 'Inter', fontSize: 13.5, height: 1.45, color: AppTheme.textSecondary(ctx)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Stay Here'),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryBlue,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              if (mounted) setState(() => _sendType = 'PDF');
+            },
+            icon: const Icon(Icons.picture_as_pdf_rounded, size: 17),
+            label: const Text('Switch to PDF'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _appendMultipleRecipientField({bool focusNew = true}) {
+    if (_emailControllers.length >= 50) {
+      _showMultipleLimitPopup();
+      return;
+    }
+    final ctrl = TextEditingController();
+    final node = FocusNode();
+    setState(() {
+      _emailControllers.add(ctrl);
+      _emailFocusNodes.add(node);
+    });
+    if (focusNew) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && node.canRequestFocus) node.requestFocus();
+      });
+    }
   }
 
   @override
@@ -5282,42 +5550,71 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   // Recipient inputs
 
                   if (_sendType == 'Single' || _sendType == 'Multiple')
-                    ...List.generate(_emailControllers.length, (i) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: TextField(
-                        controller: _emailControllers[i],
-                        keyboardType: TextInputType.emailAddress,
-                        onChanged: (val) {
-                          // Auto-append a fresh row as soon as the user types in the last Multiple field.
-                          if (_sendType == 'Multiple' &&
-                              i == _emailControllers.length - 1 &&
-                              val.trim().isNotEmpty) {
-                            setState(() => _emailControllers.add(TextEditingController()));
-                          }
-                        },
-                        decoration: InputDecoration(
-                          hintText: 'Recipient ${i + 1} email',
-                          prefixIcon: const Icon(Icons.email_outlined, size: 18),
-                          suffixIcon: _sendType == 'Multiple' && _emailControllers.length > 1
-                              ? IconButton(
-                                  icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
-                                  onPressed: () {
-                                    setState(() {
-                                      final removed = _emailControllers.removeAt(i);
-                                      removed.dispose();
-                                    });
-                                  },
-                                )
-                              : null,
+                    ...List.generate(_emailControllers.length, (i) {
+                      while (_emailFocusNodes.length <= i) {
+                        _emailFocusNodes.add(FocusNode());
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: TextField(
+                          controller: _emailControllers[i],
+                          focusNode: _emailFocusNodes[i],
+                          keyboardType: TextInputType.emailAddress,
+                          onChanged: (val) {
+                            // Auto-append & focus a fresh row up to 50 max in Multiple mode.
+                            if (_sendType == 'Multiple' &&
+                                i == _emailControllers.length - 1 &&
+                                val.trim().isNotEmpty) {
+                              if (_emailControllers.length >= 50) {
+                                _showMultipleLimitPopup();
+                              } else {
+                                _appendMultipleRecipientField(focusNew: true);
+                              }
+                            }
+                          },
+                          decoration: InputDecoration(
+                            hintText: 'Recipient ${i + 1} email',
+                            prefixIcon: const Icon(Icons.email_outlined, size: 18),
+                            suffixIcon: _sendType == 'Multiple' && _emailControllers.length > 1
+                                ? IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
+                                    onPressed: () {
+                                      setState(() {
+                                        final removed = _emailControllers.removeAt(i);
+                                        removed.dispose();
+                                        if (i < _emailFocusNodes.length) {
+                                          _emailFocusNodes.removeAt(i).dispose();
+                                        }
+                                      });
+                                    },
+                                  )
+                                : null,
+                          ),
                         ),
-                      ).animate().fade().slideY(),
-                    )),
+                      );
+                    }),
 
                   if (_sendType == 'Multiple')
-                    TextButton.icon(
-                      onPressed: () => setState(() => _emailControllers.add(TextEditingController())),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('Add Recipient'),
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _appendMultipleRecipientField(focusNew: true),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Add Recipient'),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${_emailControllers.where((c) => c.text.trim().isNotEmpty).length} / 50 max',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: _emailControllers.length >= 50
+                                ? AppTheme.warningAmber
+                                : AppTheme.textSecondary(context),
+                          ),
+                        ),
+                      ],
                     ),
 
                   if (_sendType == 'PDF') ...[
