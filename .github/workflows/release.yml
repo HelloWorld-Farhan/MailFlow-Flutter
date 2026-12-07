@@ -170,7 +170,7 @@ jobs:
   # ── 3. Apple Builds (macOS .dmg + iOS .ipa on single macOS runner) ─────────
   build-apple:
     name: Build Apple (macOS DMG & iOS IPA)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - name: Checkout Code
@@ -180,7 +180,7 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-          cache: false
+          cache: true
 
       - name: Cache CocoaPods
         uses: actions/cache@v4
