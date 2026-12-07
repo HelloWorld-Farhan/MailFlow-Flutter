@@ -2235,6 +2235,22 @@ class _ContactsDialogState extends State<_ContactsDialog> {
     super.dispose();
   }
 
+  Future<void> _openDateCalendar() async {
+    final existing = DateHelpers.parseDmy(_dateSearchCtrl.text.trim());
+    final res = await showModernCalendarDialog(
+      context: context,
+      initialDate: existing,
+      highlightedDmyDates: _contacts.map((c) => c.savedDate).whereType<String>().toSet(),
+      title: 'Filter Contacts by Date',
+    );
+    if (!mounted || res == null) return;
+    if (res.cleared) {
+      _dateSearchCtrl.clear();
+    } else if (res.date != null) {
+      _dateSearchCtrl.text = res.formattedDmy;
+    }
+  }
+
   Color _sourceColor(String src) {
     switch (src) {
       case 'PDF':
@@ -2685,10 +2701,12 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                     flex: 2,
                     child: TextField(
                       controller: _dateSearchCtrl,
-                      keyboardType: TextInputType.datetime,
+                      readOnly: true,
+                      canRequestFocus: false,
+                      onTap: _openDateCalendar,
                       decoration: InputDecoration(
-                        hintText: 'Date DD/MM',
-                        prefixIcon: const Icon(Icons.calendar_today_rounded, size: 15),
+                        hintText: 'Select Date',
+                        prefixIcon: const Icon(Icons.calendar_month_rounded, size: 15),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                         suffixIcon: _dateSearchCtrl.text.isNotEmpty
@@ -3501,9 +3519,9 @@ class _DetailsDialogState extends State<_DetailsDialog> {
               child: ColoredBox(
                 color: AppTheme.cardBg(context),
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 190),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                  switchOutCurve: const Cubic(0.4, 0.0, 1.0, 1.0),
                   transitionBuilder: (child, anim) => AnimatedBuilder(
                     animation: anim,
                     child: RepaintBoundary(
@@ -3514,11 +3532,17 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                     ),
                     builder: (context, child) {
                       final sigma = (1.0 - anim.value) * 4.5;
-                      final faded = FadeTransition(opacity: anim, child: child);
-                      if (sigma <= 0.1) return faded;
+                      final transformed = FadeTransition(
+                        opacity: anim,
+                        child: ScaleTransition(
+                          scale: Tween<double>(begin: 0.975, end: 1.0).animate(anim),
+                          child: child,
+                        ),
+                      );
+                      if (sigma <= 0.1) return transformed;
                       return ImageFiltered(
                         imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                        child: faded,
+                        child: transformed,
                       );
                     },
                   ),

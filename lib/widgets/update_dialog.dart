@@ -16,29 +16,53 @@ class UpdateDialog extends StatefulWidget {
       barrierDismissible: true,
       barrierLabel: 'UpdateDialog',
       barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 300),
+      transitionDuration: const Duration(milliseconds: 280),
       pageBuilder: (context, anim1, anim2) {
         return UpdateDialog(initialResult: initialResult);
       },
       transitionBuilder: (context, anim1, anim2, child) {
-        final curved = CurvedAnimation(parent: anim1, curve: Curves.easeOutBack);
-        final blur = (anim1.value * 10.0).clamp(0.0, 10.0);
+        final blurCurve = CurvedAnimation(
+          parent: anim1,
+          curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+          reverseCurve: Curves.easeInCubic,
+        );
+        final cardCurve = CurvedAnimation(
+          parent: anim1,
+          curve: const Interval(0.18, 1.0, curve: Cubic(0.22, 1.0, 0.36, 1.0)),
+          reverseCurve: const Interval(0.0, 0.85, curve: Curves.easeInCubic),
+        );
+        final blur = (blurCurve.value * 9.0).clamp(0.0, 9.0);
         return Stack(
           children: [
             Positioned.fill(
               child: GestureDetector(
                 onTap: () => Navigator.of(context).maybePop(),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                  child: Container(
-                    color: Colors.black.withValues(alpha: 0.28 * anim1.value),
-                  ),
+                child: RepaintBoundary(
+                  child: blur > 0.1
+                      ? BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+                          child: Container(
+                            color: Colors.black.withValues(alpha: 0.32 * blurCurve.value),
+                          ),
+                        )
+                      : Container(
+                          color: Colors.black.withValues(alpha: 0.32 * blurCurve.value),
+                        ),
                 ),
               ),
             ),
-            ScaleTransition(
-              scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
-              child: FadeTransition(opacity: anim1, child: child),
+            FadeTransition(
+              opacity: cardCurve,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.03),
+                  end: Offset.zero,
+                ).animate(cardCurve),
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.93, end: 1.0).animate(cardCurve),
+                  child: child,
+                ),
+              ),
             ),
           ],
         );

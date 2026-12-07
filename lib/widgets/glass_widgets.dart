@@ -168,37 +168,50 @@ Widget buildGlassAppBarBackground({Color? tint}) {
   );
 }
 
-/// Page route with opaque scaffold backing, blur-in, and smooth slide + fade transition.
+const Curve _framerCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+const Curve _framerReverseCurve = Cubic(0.4, 0.0, 1.0, 1.0);
+
+/// Page route with opaque scaffold backing, staged blur-resolve, and Framer slide + scale + fade.
 class BlurredPageRoute<T> extends PageRouteBuilder<T> {
   BlurredPageRoute({required WidgetBuilder builder})
       : super(
           opaque: true,
-          transitionDuration: const Duration(milliseconds: 240),
-          reverseTransitionDuration: const Duration(milliseconds: 200),
+          transitionDuration: const Duration(milliseconds: 290),
+          reverseTransitionDuration: const Duration(milliseconds: 210),
           pageBuilder: (context, animation, secondaryAnimation) => builder(context),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
             final curved = CurvedAnimation(
               parent: animation,
-              curve: Curves.easeOutCubic,
+              curve: _framerCurve,
+              reverseCurve: _framerReverseCurve,
+            );
+            final blurResolve = CurvedAnimation(
+              parent: animation,
+              curve: const Interval(0.08, 0.85, curve: Curves.easeOutCubic),
               reverseCurve: Curves.easeInCubic,
             );
-            final sigma = (1.0 - curved.value) * 6.0;
+            final sigma = (1.0 - blurResolve.value) * 7.0;
             // Opaque backing prevents the previous route from bleeding through during fade/blur.
             return ColoredBox(
               color: AppTheme.scaffoldBg(context),
-              child: FadeTransition(
-                opacity: curved,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0.03, 0),
-                    end: Offset.zero,
-                  ).animate(curved),
-                  child: sigma > 0.05
-                      ? ImageFiltered(
-                          imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                          child: child,
-                        )
-                      : child,
+              child: RepaintBoundary(
+                child: FadeTransition(
+                  opacity: curved,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0.04, 0),
+                      end: Offset.zero,
+                    ).animate(curved),
+                    child: ScaleTransition(
+                      scale: Tween<double>(begin: 0.985, end: 1.0).animate(curved),
+                      child: sigma > 0.1
+                          ? ImageFiltered(
+                              imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                              child: child,
+                            )
+                          : child,
+                    ),
+                  ),
                 ),
               ),
             );
@@ -206,7 +219,7 @@ class BlurredPageRoute<T> extends PageRouteBuilder<T> {
         );
 }
 
-/// Opens a dialog over a hardware-composited blur + translucent scrim with fast scale + fade.
+/// Opens a dialog with staged backdrop blur first, followed by smooth Framer scale + slide + fade.
 Future<T?> showBlurredDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -216,35 +229,50 @@ Future<T?> showBlurredDialog<T>({
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: 0.42),
-    transitionDuration: const Duration(milliseconds: 170),
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 280),
     pageBuilder: (ctx, animation, secondaryAnimation) => builder(ctx),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(
+      final blurCurve = CurvedAnimation(
         parent: animation,
-        curve: Curves.easeOutCubic,
+        curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
         reverseCurve: Curves.easeInCubic,
       );
+      final cardCurve = CurvedAnimation(
+        parent: animation,
+        curve: const Interval(0.18, 1.0, curve: _framerCurve),
+        reverseCurve: const Interval(0.0, 0.85, curve: _framerReverseCurve),
+      );
+      final sigma = (blurCurve.value * 8.0).clamp(0.0, 8.0);
       return Stack(
         fit: StackFit.expand,
         children: [
-          FadeTransition(
-            opacity: curved,
-            child: IgnorePointer(
-              child: RepaintBoundary(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: const SizedBox.expand(),
-                ),
-              ),
+          IgnorePointer(
+            child: RepaintBoundary(
+              child: sigma > 0.1
+                  ? BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                      child: Container(
+                        color: Colors.black.withValues(alpha: 0.44 * blurCurve.value),
+                      ),
+                    )
+                  : Container(
+                      color: Colors.black.withValues(alpha: 0.44 * blurCurve.value),
+                    ),
             ),
           ),
           Center(
             child: FadeTransition(
-              opacity: curved,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
-                child: child,
+              opacity: cardCurve,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.03),
+                  end: Offset.zero,
+                ).animate(cardCurve),
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.93, end: 1.0).animate(cardCurve),
+                  child: child,
+                ),
               ),
             ),
           ),
@@ -254,7 +282,7 @@ Future<T?> showBlurredDialog<T>({
   );
 }
 
-/// Opens a bottom sheet over a hardware-composited blur with smooth slide + fade.
+/// Opens a bottom sheet with staged backdrop blur first, followed by smooth Framer slide + scale + fade.
 Future<T?> showBlurredBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -263,8 +291,8 @@ Future<T?> showBlurredBottomSheet<T>({
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.black.withValues(alpha: 0.45),
-    transitionDuration: const Duration(milliseconds: 210),
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 290),
     pageBuilder: (ctx, animation, secondaryAnimation) => SafeArea(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -275,33 +303,45 @@ Future<T?> showBlurredBottomSheet<T>({
       ),
     ),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(
+      final blurCurve = CurvedAnimation(
         parent: animation,
-        curve: Curves.easeOutCubic,
+        curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
         reverseCurve: Curves.easeInCubic,
       );
+      final sheetCurve = CurvedAnimation(
+        parent: animation,
+        curve: const Interval(0.16, 1.0, curve: _framerCurve),
+        reverseCurve: const Interval(0.0, 0.85, curve: _framerReverseCurve),
+      );
+      final sigma = (blurCurve.value * 8.0).clamp(0.0, 8.0);
       return Stack(
         fit: StackFit.expand,
         children: [
-          FadeTransition(
-            opacity: curved,
-            child: IgnorePointer(
-              child: RepaintBoundary(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                  child: const SizedBox.expand(),
-                ),
-              ),
+          IgnorePointer(
+            child: RepaintBoundary(
+              child: sigma > 0.1
+                  ? BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                      child: Container(
+                        color: Colors.black.withValues(alpha: 0.46 * blurCurve.value),
+                      ),
+                    )
+                  : Container(
+                      color: Colors.black.withValues(alpha: 0.46 * blurCurve.value),
+                    ),
             ),
           ),
           FadeTransition(
-            opacity: curved,
+            opacity: sheetCurve,
             child: SlideTransition(
               position: Tween<Offset>(
-                begin: const Offset(0, 0.12),
+                begin: const Offset(0, 0.09),
                 end: Offset.zero,
-              ).animate(curved),
-              child: child,
+              ).animate(sheetCurve),
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.97, end: 1.0).animate(sheetCurve),
+                child: child,
+              ),
             ),
           ),
         ],
@@ -495,6 +535,470 @@ class _VideoProgressDialogState extends State<VideoProgressDialog> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Result returned by [showModernCalendarDialog].
+class CalendarFilterResult {
+  final DateTime? date;
+  final bool cleared;
+  const CalendarFilterResult({this.date, this.cleared = false});
+
+  String get formattedDmy {
+    if (date == null) return '';
+    final d = date!;
+    return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  }
+}
+
+/// Opens a modern, theme-matched calendar popup over a blurred backdrop to pick or clear a filter date.
+Future<CalendarFilterResult?> showModernCalendarDialog({
+  required BuildContext context,
+  DateTime? initialDate,
+  Set<String> highlightedDmyDates = const {},
+  String title = 'Filter by Date',
+}) {
+  return showBlurredDialog<CalendarFilterResult>(
+    context: context,
+    builder: (_) => _ModernCalendarDialog(
+      initialDate: initialDate,
+      highlightedDmyDates: highlightedDmyDates,
+      title: title,
+    ),
+  );
+}
+
+class _ModernCalendarDialog extends StatefulWidget {
+  final DateTime? initialDate;
+  final Set<String> highlightedDmyDates;
+  final String title;
+
+  const _ModernCalendarDialog({
+    this.initialDate,
+    required this.highlightedDmyDates,
+    required this.title,
+  });
+
+  @override
+  State<_ModernCalendarDialog> createState() => _ModernCalendarDialogState();
+}
+
+class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
+  static const List<String> _monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  static const List<String> _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  late DateTime _displayedMonth;
+  late DateTime _selectedDate;
+  int _monthDirection = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    final seed = widget.initialDate ?? DateTime(now.year, now.month, now.day);
+    _selectedDate = DateTime(seed.year, seed.month, seed.day);
+    _displayedMonth = DateTime(seed.year, seed.month);
+  }
+
+  String _toDmy(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  void _changeMonth(int delta) {
+    setState(() {
+      _monthDirection = delta >= 0 ? 1 : -1;
+      _displayedMonth = DateTime(_displayedMonth.year, _displayedMonth.month + delta);
+    });
+  }
+
+  void _jumpToDate(DateTime d) {
+    final normalized = DateTime(d.year, d.month, d.day);
+    setState(() {
+      _monthDirection = normalized.isBefore(_displayedMonth) ? -1 : 1;
+      _selectedDate = normalized;
+      _displayedMonth = DateTime(normalized.year, normalized.month);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = AppTheme.isDark(context);
+    final accent = isDark ? AppTheme.lightBlue : AppTheme.primaryBlue;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+
+    final firstOfMonth = DateTime(_displayedMonth.year, _displayedMonth.month, 1);
+    final leadingEmpty = (firstOfMonth.weekday - 1) % 7;
+    final daysInMonth = DateTime(_displayedMonth.year, _displayedMonth.month + 1, 0).day;
+    final totalCells = ((leadingEmpty + daysInMonth + 6) ~/ 7) * 7;
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      backgroundColor: AppTheme.cardBg(context),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: AppTheme.border(context)),
+      ),
+      elevation: 10,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Header
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: accent.withValues(alpha: 0.25)),
+                    ),
+                    child: Icon(Icons.calendar_month_rounded, color: accent, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          style: TextStyle(
+                            fontFamily: 'Outfit',
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                            color: AppTheme.textPrimary(context),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Selected: ${_toDmy(_selectedDate)}',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    color: AppTheme.textSecondary(context),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // Quick Chips
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _QuickDateChip(
+                          label: 'Today',
+                          selected: _isSameDay(_selectedDate, today),
+                          accent: accent,
+                          onTap: () => _jumpToDate(today),
+                        ),
+                        const SizedBox(width: 8),
+                        _QuickDateChip(
+                          label: 'Yesterday',
+                          selected: _isSameDay(_selectedDate, yesterday),
+                          accent: accent,
+                          onTap: () => _jumpToDate(yesterday),
+                        ),
+                      ],
+                    ),
+                    _QuickDateChip(
+                      label: 'All Dates',
+                      selected: false,
+                      accent: accent,
+                      onTap: () => Navigator.pop(context, const CalendarFilterResult(cleared: true)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              // Month Switcher
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceBg(context),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.border(context)),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left_rounded, size: 22),
+                      color: AppTheme.textPrimary(context),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      onPressed: () => _changeMonth(-1),
+                    ),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        switchInCurve: _framerCurve,
+                        switchOutCurve: _framerReverseCurve,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: Offset(_monthDirection * 0.08, 0),
+                              end: Offset.zero,
+                            ).animate(anim),
+                            child: child,
+                          ),
+                        ),
+                        child: Text(
+                          '${_monthNames[_displayedMonth.month - 1]} ${_displayedMonth.year}',
+                          key: ValueKey('${_displayedMonth.year}-${_displayedMonth.month}'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Outfit',
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14.5,
+                            color: AppTheme.textPrimary(context),
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right_rounded, size: 22),
+                      color: AppTheme.textPrimary(context),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                      onPressed: () => _changeMonth(1),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Weekday Header
+              Row(
+                children: List.generate(7, (idx) {
+                  final isWeekend = idx >= 5;
+                  return Expanded(
+                    child: Center(
+                      child: Text(
+                        _weekdays[idx],
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: isWeekend
+                              ? accent.withValues(alpha: 0.85)
+                              : AppTheme.textSecondary(context),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 8),
+              // Animated Calendar Grid
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 230),
+                switchInCurve: _framerCurve,
+                switchOutCurve: _framerReverseCurve,
+                transitionBuilder: (child, anim) => AnimatedBuilder(
+                  animation: anim,
+                  child: child,
+                  builder: (context, c) {
+                    final sigma = (1.0 - anim.value) * 3.5;
+                    final faded = FadeTransition(opacity: anim, child: c);
+                    if (sigma <= 0.1) return faded;
+                    return ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                      child: faded,
+                    );
+                  },
+                ),
+                child: GridView.builder(
+                  key: ValueKey('grid-${_displayedMonth.year}-${_displayedMonth.month}'),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: totalCells,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 7,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 4,
+                    childAspectRatio: 1.0,
+                  ),
+                  itemBuilder: (context, index) {
+                    final dayNum = index - leadingEmpty + 1;
+                    if (dayNum < 1 || dayNum > daysInMonth) {
+                      return const SizedBox.shrink();
+                    }
+                    final cellDate = DateTime(_displayedMonth.year, _displayedMonth.month, dayNum);
+                    final isSelected = _isSameDay(cellDate, _selectedDate);
+                    final isToday = _isSameDay(cellDate, today);
+                    final hasData = widget.highlightedDmyDates.contains(_toDmy(cellDate));
+
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() => _selectedDate = cellDate),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        curve: _framerCurve,
+                        decoration: BoxDecoration(
+                          gradient: isSelected
+                              ? const LinearGradient(
+                                  colors: [AppTheme.primaryBlue, AppTheme.accentBlue],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                )
+                              : null,
+                          color: isSelected
+                              ? null
+                              : (isToday
+                                  ? accent.withValues(alpha: isDark ? 0.16 : 0.10)
+                                  : Colors.transparent),
+                          borderRadius: BorderRadius.circular(12),
+                          border: isToday && !isSelected
+                              ? Border.all(color: accent.withValues(alpha: 0.55), width: 1.2)
+                              : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '$dayNum',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
+                                color: isSelected
+                                    ? Colors.white
+                                    : AppTheme.textPrimary(context),
+                              ),
+                            ),
+                            if (hasData)
+                              Container(
+                                margin: const EdgeInsets.only(top: 2),
+                                width: 4,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: isSelected ? Colors.white : accent,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              // Actions
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, const CalendarFilterResult(cleared: true)),
+                    child: Text(
+                      'Clear',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary(context),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(
+                      'Cancel',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: () => Navigator.pop(context, CalendarFilterResult(date: _selectedDate)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    child: const Text(
+                      'Apply',
+                      style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickDateChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+
+  const _QuickDateChip({
+    required this.label,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.16) : AppTheme.surfaceBg(context),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? accent.withValues(alpha: 0.6) : AppTheme.border(context),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? accent : AppTheme.textSecondary(context),
           ),
         ),
       ),

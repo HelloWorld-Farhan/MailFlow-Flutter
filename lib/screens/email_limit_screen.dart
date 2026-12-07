@@ -126,6 +126,22 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     super.dispose();
   }
 
+  Future<void> _openDateCalendar() async {
+    final existing = DateHelpers.parseDmy(_dateSearchCtrl.text.trim());
+    final res = await showModernCalendarDialog(
+      context: context,
+      initialDate: existing,
+      highlightedDmyDates: {..._history.keys, DateHelpers.todayDmy()},
+      title: 'Filter Limits by Date',
+    );
+    if (!mounted || res == null) return;
+    if (res.cleared) {
+      _dateSearchCtrl.clear();
+    } else if (res.date != null) {
+      _dateSearchCtrl.text = res.formattedDmy;
+    }
+  }
+
   Future<void> _loadLimits({bool silent = false}) async {
     if (!silent && mounted) setState(() => _isLoading = true);
 
@@ -808,10 +824,12 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                 flex: 2,
                                 child: TextField(
                                   controller: _dateSearchCtrl,
-                                  keyboardType: TextInputType.datetime,
+                                  readOnly: true,
+                                  canRequestFocus: false,
+                                  onTap: _openDateCalendar,
                                   decoration: InputDecoration(
-                                    hintText: 'Date DD/MM',
-                                    prefixIcon: const Icon(Icons.calendar_today_rounded, size: 16),
+                                    hintText: 'Select Date',
+                                    prefixIcon: const Icon(Icons.calendar_month_rounded, size: 16),
                                     isDense: true,
                                     contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                     suffixIcon: _dateSearchCtrl.text.isNotEmpty
