@@ -554,15 +554,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                 const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
-                  height: 44,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: accent,
                       foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Got It', style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700)),
+                    child: const Text(
+                      'Got It',
+                      style: TextStyle(fontFamily: 'Outfit', fontSize: 14.5, fontWeight: FontWeight.w700, color: Colors.white),
+                    ),
                   ),
                 ),
               ],
@@ -1789,14 +1792,9 @@ class _EmailCard extends StatelessWidget {
 
   Widget _buildStatusIconBox(BuildContext context, Color clr) {
     final isDark = AppTheme.isDark(context);
-    final String assetPath;
-    if (_isActive) {
-      assetPath = 'assets/icons/email_ongoing.gif';
-    } else if (item.type == 'PDF') {
-      assetPath = _isSuccess ? 'assets/icons/pdf_completed.gif' : 'assets/icons/email_completed.gif';
-    } else {
-      assetPath = _isSuccess ? 'assets/icons/email_completed.gif' : 'assets/icons/email_pending.gif';
-    }
+    final String assetPath = _isActive
+        ? 'assets/icons/email_ongoing.gif'
+        : (_isSuccess ? 'assets/icons/email_completed.gif' : 'assets/icons/email_pending.gif');
     return Container(
       width: 44,
       height: 44,
@@ -1910,7 +1908,10 @@ class _EmailCard extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(4)),
-                              child: Text(item.type, style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: AppTheme.primaryBlue, fontWeight: FontWeight.bold)),
+                              child: Text(
+                                item.type == 'PDF' ? 'File' : item.type,
+                                style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: AppTheme.primaryBlue, fontWeight: FontWeight.bold),
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(child: Text(
@@ -2142,6 +2143,7 @@ class _ContactsDialog extends StatefulWidget {
 class _ContactsDialogState extends State<_ContactsDialog> {
   late List<SavedContact> _contacts;
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _dateSearchCtrl = TextEditingController();
   String _selectedFilter = 'All'; // All | Single | Multiple | PDF
   String _selectedDateFilter = 'All Dates';
   String _sortMode = 'Recent'; // Recent | A-Z | Z-A
@@ -2151,6 +2153,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
     super.initState();
     _contacts = _dedupeContacts(widget.initialContacts);
     _searchCtrl.addListener(() => setState(() {}));
+    _dateSearchCtrl.addListener(() => setState(() {}));
   }
 
   List<SavedContact> _dedupeContacts(List<SavedContact> raw) {
@@ -2228,6 +2231,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _dateSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -2260,6 +2264,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
 
   List<SavedContact> get _filteredContacts {
     final query = _searchCtrl.text.trim().toLowerCase();
+    final dateQuery = _dateSearchCtrl.text.trim().replaceAll('-', '/');
     final filtered = _contacts.where((c) {
       if (_selectedFilter != 'All' && !c.sources.contains(_selectedFilter)) {
         return false;
@@ -2267,6 +2272,10 @@ class _ContactsDialogState extends State<_ContactsDialog> {
       if (_selectedDateFilter != 'All Dates') {
         final cDate = (c.savedDate != null && c.savedDate!.trim().isNotEmpty) ? c.savedDate!.trim() : 'Earlier';
         if (cDate != _selectedDateFilter) return false;
+      }
+      if (dateQuery.isNotEmpty) {
+        final cDate = (c.savedDate ?? '').replaceAll('-', '/');
+        if (!cDate.contains(dateQuery)) return false;
       }
       if (query.isNotEmpty && !c.email.contains(query)) {
         return false;
@@ -2651,20 +2660,47 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                 ],
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _searchCtrl,
-                decoration: InputDecoration(
-                  hintText: 'Search saved emails...',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  suffixIcon: _searchCtrl.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear_rounded, size: 16),
-                          onPressed: () => _searchCtrl.clear(),
-                        )
-                      : null,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      controller: _searchCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'Search email...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        suffixIcon: _searchCtrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 16),
+                                onPressed: () => _searchCtrl.clear(),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: _dateSearchCtrl,
+                      keyboardType: TextInputType.datetime,
+                      decoration: InputDecoration(
+                        hintText: 'Date DD/MM',
+                        prefixIcon: const Icon(Icons.calendar_today_rounded, size: 15),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        suffixIcon: _dateSearchCtrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 15),
+                                onPressed: () => _dateSearchCtrl.clear(),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               SingleChildScrollView(
@@ -2673,11 +2709,12 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                   children: filters.map((f) {
                     final selected = _selectedFilter == f;
                     final count = _countFor(f);
+                    final label = f == 'PDF' ? 'File' : f;
                     return Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
                         label: Text(
-                          '$f ($count)',
+                          '$label ($count)',
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 11,
@@ -3458,30 +3495,33 @@ class _DetailsDialogState extends State<_DetailsDialog> {
               maxWidth: 420,
               maxHeight: popupHeight,
             ),
-            height: _activePanel != null ? popupHeight : null,
+            height: popupHeight,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 260),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, anim) => AnimatedBuilder(
-                  animation: anim,
-                  child: child,
-                  builder: (context, child) {
-                    final sigma = (1.0 - anim.value) * 8.0;
-                    return ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                      child: FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
-                          child: child,
-                        ),
+              child: ColoredBox(
+                color: AppTheme.cardBg(context),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 190),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => AnimatedBuilder(
+                    animation: anim,
+                    child: RepaintBoundary(
+                      child: ColoredBox(
+                        color: AppTheme.cardBg(context),
+                        child: child,
                       ),
-                    );
-                  },
-                ),
+                    ),
+                    builder: (context, child) {
+                      final sigma = (1.0 - anim.value) * 4.5;
+                      final faded = FadeTransition(opacity: anim, child: child);
+                      if (sigma <= 0.1) return faded;
+                      return ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+                        child: faded,
+                      );
+                    },
+                  ),
                 child: _activePanel == 'details'
                     ? _buildSubPanel(
                         key: const ValueKey('details'),
@@ -3500,15 +3540,11 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                 return _infoRow(Icons.calendar_today_rounded, 'Date', '${email.scheduledDate}${wd.isNotEmpty ? ' ($wd)' : ''}');
                               }),
                               _infoRow(Icons.access_time_rounded, 'Time', email.scheduledTime),
-                              _infoRow(Icons.category_outlined, 'Type', email.isMerged ? 'Merged PDF' : email.type),
+                              _infoRow(Icons.category_outlined, 'Type', email.isMerged ? 'Merged File' : (email.type == 'PDF' ? 'File' : email.type)),
                               if ((email.type == 'PDF' || email.isMerged) &&
                                   email.pdfName != null &&
                                   email.pdfName!.trim().isNotEmpty)
-                                _infoRow(
-                                  Icons.picture_as_pdf_rounded,
-                                  'PDF File',
-                                  email.pdfName!.split(RegExp(r'[\\/]')).last,
-                                ),
+                                _fileInfoRow(email.pdfName!),
                               if (email.type == 'Multiple' || email.type == 'PDF' || email.isMerged)
                                 _infoRow(Icons.timer_outlined, 'Delay', '${email.delayMinutes} min between emails'),
                               if (email.type == 'PDF' || email.isMerged)
@@ -3632,7 +3668,10 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                                 Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                                   decoration: BoxDecoration(color: AppTheme.primaryBlue.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
-                                                  child: Text(email.isMerged ? 'Merged PDF' : email.type, style: const TextStyle(fontFamily: 'Inter', fontSize: 11, color: AppTheme.primaryBlue, fontWeight: FontWeight.bold)),
+                                                  child: Text(
+                                                    email.isMerged ? 'Merged File' : (email.type == 'PDF' ? 'File' : email.type),
+                                                    style: const TextStyle(fontFamily: 'Inter', fontSize: 11, color: AppTheme.primaryBlue, fontWeight: FontWeight.bold),
+                                                  ),
                                                 ),
                                                 Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -3686,11 +3725,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                       _infoRow(Icons.access_time_rounded, 'Time', email.scheduledTime),
                                     if (email.type == 'PDF' || email.isMerged) ...[
                                       if (email.pdfName != null && email.pdfName!.trim().isNotEmpty)
-                                        _infoRow(
-                                          Icons.picture_as_pdf_rounded,
-                                          'PDF File',
-                                          email.pdfName!.split(RegExp(r'[\\/]')).last,
-                                        ),
+                                        _fileInfoRow(email.pdfName!),
                                       _infoRow(Icons.speed_rounded, 'Daily Limit', '${email.dailyLimit > 0 ? email.dailyLimit : 40} emails / day'),
                                     ],
                                   ],
@@ -3736,6 +3771,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                             ),
                           ),
               ),
+            ),
             ),
           ),
         );
@@ -3813,6 +3849,51 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                 border: Border.all(color: AppTheme.border(context)),
               ),
               child: child,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fileInfoRow(String rawName) {
+    final fileName = rawName.split(RegExp(r'[\\/]')).last.trim();
+    final ext = fileName.contains('.') ? fileName.split('.').last.toUpperCase() : 'FILE';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(Icons.insert_drive_file_rounded, size: 20, color: AppTheme.textSecondary(context)),
+          const SizedBox(width: 16),
+          SizedBox(
+            width: 72,
+            child: Text('File', style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context))),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              ext,
+              style: const TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w800, color: AppTheme.primaryBlue),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary(context),
+              ),
             ),
           ),
         ],
@@ -4261,6 +4342,12 @@ class _ScheduleModalState extends State<_ScheduleModal>
     _isPdfEmailEditing = false;
     if (_uploadedSources.isEmpty) {
       _pdfPath = null;
+      _pdfEmails.clear();
+      for (final c in _pdfEmailControllers) {
+        c.dispose();
+      }
+      _pdfEmailControllers.clear();
+      _showPdfEmails = false;
     } else if (_uploadedSources.length == 1) {
       _pdfPath = _uploadedSources.first.name;
     } else {
@@ -5500,9 +5587,10 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   // â”€â”€ Section 3: Recipients â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                   _SectionHeader(title: '3  Recipients', icon: Icons.group_rounded),
                   const SizedBox(height: 10),
-                  // Type selector (locked during edit so Single/Multiple/PDF cannot be switched)
+                  // Type selector (locked during edit so Single/Multiple/File cannot be switched)
                   Row(
-                    children: ['Single', 'Multiple', 'PDF'].map((type) {
+                    children: ['Single', 'Multiple', 'File'].map((displayType) {
+                      final type = displayType == 'File' ? 'PDF' : displayType;
                       final sel = _sendType == type;
                       final isEditLocked = widget.editEmail != null && !widget.isDraft;
                       return Expanded(
@@ -5526,7 +5614,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Text(
-                                    type,
+                                    displayType,
                                     style: TextStyle(
                                       fontFamily: 'Inter', fontSize: 13,
                                       fontWeight: FontWeight.w600,
@@ -5655,7 +5743,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                       Text(
                                         _isExtractingFiles
                                             ? 'Extracting emails...'
-                                            : 'Tap to upload PDF, Word, or Image',
+                                            : 'Tap to upload PDF, CSV, TXT, Word, or Image',
                                         style: TextStyle(
                                           fontFamily: 'Inter',
                                           fontSize: 14,
@@ -5665,7 +5753,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                       ),
                                       const SizedBox(height: 4),
                                       Text(
-                                        'Supports .pdf, .docx, .doc, .png, .jpg, .jpeg (multi-file)',
+                                        'Supports .pdf, .csv, .txt, .docx, .doc, .png, .jpg (multi-file)',
                                         textAlign: TextAlign.center,
                                         style: TextStyle(
                                           fontFamily: 'Inter',
@@ -5803,25 +5891,30 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       ).animate().fade().scale();
                     }),
                     const SizedBox(height: 10),
-                    // Add extra email(s) into PDF recipient list
+                    // Add extra email(s) only after at least one file has been uploaded.
                     Row(
                       children: [
                         Expanded(
                           child: TextField(
                             controller: _addPdfEmailController,
+                            enabled: _uploadedSources.isNotEmpty,
                             keyboardType: TextInputType.emailAddress,
-                            onSubmitted: (_) => _addMorePdfEmails(),
-                            decoration: const InputDecoration(
-                              hintText: 'Add email(s) to PDF list (comma separated)',
-                              prefixIcon: Icon(Icons.person_add_alt_1_rounded, size: 18),
+                            onSubmitted: (_) {
+                              if (_uploadedSources.isNotEmpty) _addMorePdfEmails();
+                            },
+                            decoration: InputDecoration(
+                              hintText: _uploadedSources.isNotEmpty
+                                  ? 'Add email(s) to File list (comma separated)'
+                                  : 'Upload a file first to enable adding emails',
+                              prefixIcon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
                               isDense: true,
-                              contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         ElevatedButton.icon(
-                          onPressed: _addMorePdfEmails,
+                          onPressed: _uploadedSources.isNotEmpty ? _addMorePdfEmails : null,
                           style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

@@ -28,10 +28,12 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   String _statusFilter = 'All'; // 'All' | 'Safe' | 'Near' | 'Full' | 'Unused'
   String? _activeChartSender;
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _dateSearchCtrl = TextEditingController();
   int _totalDeviceSent = 0;
   final Map<String, int> _totalBySender = {};
 
   bool _isLoading = false;
+  bool _isOffline = false;
   Timer? _refreshTimer;
   StreamSubscription<void>? _realtimeSub;
   late AnimationController _spinController;
@@ -45,13 +47,36 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       duration: const Duration(milliseconds: 650),
     );
     _searchCtrl.addListener(() => setState(() {}));
+    _dateSearchCtrl.addListener(() => setState(() {}));
+    BackendService.cloudStatus.addListener(_onCloudStatusChanged);
+    _isOffline = BackendService.cloudStatus.value == CloudStatus.offline;
     _seedAndRefreshLimits();
     _realtimeSub = BackendService.onDataChanged.listen((_) => _loadLimits(silent: true));
     _refreshTimer = Timer.periodic(const Duration(seconds: 12), (_) => _loadLimits(silent: true));
     _scheduleMidnightReset();
   }
 
+  void _onCloudStatusChanged() {
+    if (!mounted) return;
+    final offline = BackendService.cloudStatus.value == CloudStatus.offline;
+    if (offline != _isOffline) {
+      setState(() => _isOffline = offline);
+      if (!offline) unawaited(_loadLimits(silent: true));
+    }
+  }
+
   Future<void> _seedAndRefreshLimits() async {
+    if (BackendService.cloudStatus.value == CloudStatus.offline) {
+      if (mounted) {
+        setState(() {
+          _isOffline = true;
+          _todayLimits = {};
+          _history = {};
+          _isLoading = false;
+        });
+      }
+      return;
+    }
     if (BackendService.cachedDailyLimits != null) {
       final todayKey = DateHelpers.todayDmy();
       final memLimits = Map<String, int>.from(BackendService.cachedDailyLimits!);
@@ -92,10 +117,12 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
   @override
   void dispose() {
+    BackendService.cloudStatus.removeListener(_onCloudStatusChanged);
     _realtimeSub?.cancel();
     _refreshTimer?.cancel();
     _spinController.dispose();
     _searchCtrl.dispose();
+    _dateSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -104,7 +131,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
     try {
       final results = await Future.wait([
-        BackendService.fetchDailyLimits().timeout(const Duration(seconds: 10), onTimeout: () => <String, int>{}),
+        BackendService.fetchDailyLimits().timeout(const Duration(seconds: 10)),
         StorageService.getSenderEmails(),
         BackendService.fetchCampaigns().timeout(const Duration(seconds: 10), onTimeout: () => <ScheduledEmail>[]),
         StorageService.getDailyLimitsHistory(),
@@ -186,17 +213,18 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
           _totalBySender
             ..clear()
             ..addAll(senderTotals);
+          _isOffline = false;
           _isLoading = false;
           _isRefreshing = false;
         });
       }
     } catch (_) {
-      final fallbackHistory = await StorageService.getDailyLimitsHistory();
-      final todayKey = DateHelpers.todayDmy();
       if (mounted) {
         setState(() {
-          _history = fallbackHistory;
-          _todayLimits = fallbackHistory[todayKey] ?? {};
+          _isOffline = true;
+          _history = {};
+          _todayLimits = {};
+          _totalBySender.clear();
           _isLoading = false;
           _isRefreshing = false;
         });
@@ -232,6 +260,24 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
   }
 
   Map<String, int> get _activeDataset {
+    final typedDate = _dateSearchCtrl.text.trim().replaceAll('-', '/');
+    if (typedDate.isNotEmpty) {
+      final matchedKeys = _history.keys.where((k) => k.contains(typedDate)).toList();
+      if (matchedKeys.isEmpty) {
+        if (DateHelpers.todayDmy().contains(typedDate)) return _todayLimits;
+        return const <String, int>{};
+      }
+      if (matchedKeys.length == 1) {
+        return _history[matchedKeys.first] ?? const <String, int>{};
+      }
+      final combined = <String, int>{};
+      for (final k in matchedKeys) {
+        for (final entry in (_history[k] ?? const <String, int>{}).entries) {
+          combined[entry.key] = (combined[entry.key] ?? 0) + entry.value;
+        }
+      }
+      return combined;
+    }
     if (_selectedDate == 'Total') {
       if (_totalBySender.isNotEmpty) return _totalBySender;
       return _todayLimits;
@@ -379,7 +425,53 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
           child: Divider(height: 1, color: AppTheme.border(context)),
         ),
       ),
-      body: _isLoading
+      body: _isOffline
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 72,
+                      height: 72,
+                      decoration: BoxDecoration(
+                        color: AppTheme.errorRed.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.wifi_off_rounded, size: 34, color: AppTheme.errorRed),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Internet Not Connected',
+                      style: TextStyle(
+                        fontFamily: 'Outfit',
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary(context),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Connect to the internet to view accurate real-time email limits.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 13,
+                        color: AppTheme.textSecondary(context),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    ElevatedButton.icon(
+                      onPressed: _refresh,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : _isLoading
           ? const Center(child: CircularProgressIndicator())
           : ResponsiveCenter(
               child: CustomScrollView(
@@ -691,20 +783,47 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   }),
                           ),
                           const SizedBox(height: 6),
-                          TextField(
-                            controller: _searchCtrl,
-                            decoration: InputDecoration(
-                              hintText: 'Search sender email...',
-                              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              suffixIcon: _searchCtrl.text.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(Icons.clear_rounded, size: 16),
-                                      onPressed: () => _searchCtrl.clear(),
-                                    )
-                                  : null,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: TextField(
+                                  controller: _searchCtrl,
+                                  decoration: InputDecoration(
+                                    hintText: 'Search sender email...',
+                                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    suffixIcon: _searchCtrl.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(Icons.clear_rounded, size: 16),
+                                            onPressed: () => _searchCtrl.clear(),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 2,
+                                child: TextField(
+                                  controller: _dateSearchCtrl,
+                                  keyboardType: TextInputType.datetime,
+                                  decoration: InputDecoration(
+                                    hintText: 'Date DD/MM',
+                                    prefixIcon: const Icon(Icons.calendar_today_rounded, size: 16),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                    suffixIcon: _dateSearchCtrl.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(Icons.clear_rounded, size: 15),
+                                            onPressed: () => _dateSearchCtrl.clear(),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

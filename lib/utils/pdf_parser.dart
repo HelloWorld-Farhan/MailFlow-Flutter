@@ -58,6 +58,8 @@ List<String> _extractDocSync(Uint8List bytes) {
 class PdfParser {
   static const List<String> supportedExtensions = [
     'pdf',
+    'csv',
+    'txt',
     'docx',
     'doc',
     'png',
