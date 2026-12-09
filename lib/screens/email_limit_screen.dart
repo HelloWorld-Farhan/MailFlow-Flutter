@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/scheduled_email.dart';
@@ -498,18 +497,11 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 240),
+                        duration: const Duration(milliseconds: 180),
                         switchInCurve: Curves.easeOutCubic,
-                        transitionBuilder: (child, anim) => AnimatedBuilder(
-                          animation: anim,
+                        transitionBuilder: (child, anim) => FadeTransition(
+                          opacity: anim,
                           child: child,
-                          builder: (context, child) {
-                            final sigma = (1.0 - anim.value) * 5.0;
-                            return ImageFiltered(
-                              imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                              child: FadeTransition(opacity: anim, child: child),
-                            );
-                          },
                         ),
                         child: Container(
                           key: ValueKey('kpi_${_selectedDate}_$totalUsed'),
@@ -749,6 +741,48 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                     _openDateDropdown = _openDateDropdown == 'Future' ? null : 'Future';
                                   }),
                                 ),
+                                const SizedBox(width: 6),
+                                ActionChip(
+                                  avatar: Icon(
+                                    Icons.calendar_month_rounded,
+                                    size: 14,
+                                    color: _dateSearchCtrl.text.isNotEmpty ? Colors.white : accent,
+                                  ),
+                                  label: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        _dateSearchCtrl.text.isNotEmpty
+                                            ? 'Calendar: ${_dateSearchCtrl.text}'
+                                            : 'Calendar',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: _dateSearchCtrl.text.isNotEmpty
+                                              ? Colors.white
+                                              : AppTheme.textPrimary(context),
+                                        ),
+                                      ),
+                                      if (_dateSearchCtrl.text.isNotEmpty) ...[
+                                        const SizedBox(width: 4),
+                                        GestureDetector(
+                                          onTap: () => _dateSearchCtrl.clear(),
+                                          child: const Icon(Icons.close_rounded, size: 13, color: Colors.white),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  backgroundColor: _dateSearchCtrl.text.isNotEmpty
+                                      ? accent
+                                      : AppTheme.cardBg(context),
+                                  side: BorderSide(
+                                    color: _dateSearchCtrl.text.isNotEmpty
+                                        ? accent
+                                        : AppTheme.border(context),
+                                  ),
+                                  onPressed: _openDateCalendar,
+                                ),
                               ],
                             ),
                           ),
@@ -799,49 +833,20 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   }),
                           ),
                           const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Expanded(
-                                flex: 3,
-                                child: TextField(
-                                  controller: _searchCtrl,
-                                  decoration: InputDecoration(
-                                    hintText: 'Search sender email...',
-                                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                    suffixIcon: _searchCtrl.text.isNotEmpty
-                                        ? IconButton(
-                                            icon: const Icon(Icons.clear_rounded, size: 16),
-                                            onPressed: () => _searchCtrl.clear(),
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                flex: 2,
-                                child: TextField(
-                                  controller: _dateSearchCtrl,
-                                  readOnly: true,
-                                  canRequestFocus: false,
-                                  onTap: _openDateCalendar,
-                                  decoration: InputDecoration(
-                                    hintText: 'Select Date',
-                                    prefixIcon: const Icon(Icons.calendar_month_rounded, size: 16),
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                    suffixIcon: _dateSearchCtrl.text.isNotEmpty
-                                        ? IconButton(
-                                            icon: const Icon(Icons.clear_rounded, size: 15),
-                                            onPressed: () => _dateSearchCtrl.clear(),
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                            ],
+                          TextField(
+                            controller: _searchCtrl,
+                            decoration: InputDecoration(
+                              hintText: 'Search sender email...',
+                              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              suffixIcon: _searchCtrl.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear_rounded, size: 16),
+                                      onPressed: () => _searchCtrl.clear(),
+                                    )
+                                  : null,
+                            ),
                           ),
                         ],
                       ),

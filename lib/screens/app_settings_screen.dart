@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -733,19 +732,12 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
                                     duration: const Duration(milliseconds: 220),
                                     curve: Curves.easeOutCubic,
                                     child: AnimatedSwitcher(
-                                      duration: const Duration(milliseconds: 220),
+                                      duration: const Duration(milliseconds: 180),
                                       switchInCurve: Curves.easeOutCubic,
                                       switchOutCurve: Curves.easeInCubic,
-                                      transitionBuilder: (child, anim) => AnimatedBuilder(
-                                        animation: anim,
+                                      transitionBuilder: (child, anim) => FadeTransition(
+                                        opacity: anim,
                                         child: child,
-                                        builder: (context, child) {
-                                          final sigma = (1.0 - anim.value) * 5.0;
-                                          return ImageFiltered(
-                                            imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                                            child: FadeTransition(opacity: anim, child: child),
-                                          );
-                                        },
                                       ),
                                       child: isOpen
                                           ? Padding(

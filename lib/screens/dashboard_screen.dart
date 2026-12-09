@@ -2676,79 +2676,96 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: _searchCtrl,
-                      decoration: InputDecoration(
-                        hintText: 'Search email...',
-                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        suffixIcon: _searchCtrl.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear_rounded, size: 16),
-                                onPressed: () => _searchCtrl.clear(),
-                              )
-                            : null,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: _dateSearchCtrl,
-                      readOnly: true,
-                      canRequestFocus: false,
-                      onTap: _openDateCalendar,
-                      decoration: InputDecoration(
-                        hintText: 'Select Date',
-                        prefixIcon: const Icon(Icons.calendar_month_rounded, size: 15),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        suffixIcon: _dateSearchCtrl.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.clear_rounded, size: 15),
-                                onPressed: () => _dateSearchCtrl.clear(),
-                              )
-                            : null,
-                      ),
-                    ),
-                  ),
-                ],
+              TextField(
+                controller: _searchCtrl,
+                decoration: InputDecoration(
+                  hintText: 'Search email...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  suffixIcon: _searchCtrl.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear_rounded, size: 16),
+                          onPressed: () => _searchCtrl.clear(),
+                        )
+                      : null,
+                ),
               ),
               const SizedBox(height: 10),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: filters.map((f) {
-                    final selected = _selectedFilter == f;
-                    final count = _countFor(f);
-                    final label = f == 'PDF' ? 'File' : f;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(
-                          '$label ($count)',
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: selected ? Colors.white : AppTheme.textPrimary(context),
+                  children: [
+                    ...filters.map((f) {
+                      final selected = _selectedFilter == f;
+                      final count = _countFor(f);
+                      final label = f == 'PDF' ? 'File' : f;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(
+                            '$label ($count)',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: selected ? Colors.white : AppTheme.textPrimary(context),
+                            ),
                           ),
+                          selected: selected,
+                          selectedColor: AppTheme.primaryBlue,
+                          backgroundColor: AppTheme.surfaceBg(context),
+                          side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
+                          showCheckmark: false,
+                          onSelected: (_) => setState(() => _selectedFilter = f),
                         ),
-                        selected: selected,
-                        selectedColor: AppTheme.primaryBlue,
-                        backgroundColor: AppTheme.surfaceBg(context),
-                        side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
-                        showCheckmark: false,
-                        onSelected: (_) => setState(() => _selectedFilter = f),
+                      );
+                    }),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ActionChip(
+                        avatar: Icon(
+                          Icons.calendar_month_rounded,
+                          size: 15,
+                          color: _dateSearchCtrl.text.isNotEmpty ? Colors.white : accent,
+                        ),
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _dateSearchCtrl.text.isNotEmpty
+                                  ? 'Calendar: ${_dateSearchCtrl.text}'
+                                  : 'Calendar',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _dateSearchCtrl.text.isNotEmpty
+                                    ? Colors.white
+                                    : AppTheme.textPrimary(context),
+                              ),
+                            ),
+                            if (_dateSearchCtrl.text.isNotEmpty) ...[
+                              const SizedBox(width: 4),
+                              GestureDetector(
+                                onTap: () => _dateSearchCtrl.clear(),
+                                child: const Icon(Icons.close_rounded, size: 13, color: Colors.white),
+                              ),
+                            ],
+                          ],
+                        ),
+                        backgroundColor: _dateSearchCtrl.text.isNotEmpty
+                            ? accent
+                            : AppTheme.surfaceBg(context),
+                        side: BorderSide(
+                          color: _dateSearchCtrl.text.isNotEmpty
+                              ? accent
+                              : AppTheme.border(context),
+                        ),
+                        onPressed: _openDateCalendar,
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 10),
@@ -3506,51 +3523,35 @@ class _DetailsDialogState extends State<_DetailsDialog> {
             ),
           ),
           elevation: 8,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+          child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 420,
               maxHeight: popupHeight,
             ),
-            height: popupHeight,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(24),
               child: ColoredBox(
                 color: AppTheme.cardBg(context),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
-                  switchOutCurve: const Cubic(0.4, 0.0, 1.0, 1.0),
-                  transitionBuilder: (child, anim) => AnimatedBuilder(
-                    animation: anim,
-                    child: RepaintBoundary(
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 170),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, anim) => RepaintBoundary(
                       child: ColoredBox(
                         color: AppTheme.cardBg(context),
-                        child: child,
+                        child: FadeTransition(opacity: anim, child: child),
                       ),
                     ),
-                    builder: (context, child) {
-                      final sigma = (1.0 - anim.value) * 4.5;
-                      final transformed = FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(
-                          scale: Tween<double>(begin: 0.975, end: 1.0).animate(anim),
-                          child: child,
-                        ),
-                      );
-                      if (sigma <= 0.1) return transformed;
-                      return ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                        child: transformed,
-                      );
-                    },
-                  ),
                 child: _activePanel == 'details'
                     ? _buildSubPanel(
                         key: const ValueKey('details'),
                         title: 'Detail Info',
                         icon: Icons.info_outline_rounded,
+                        panelHeight: popupHeight,
                         child: SingleChildScrollView(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.all(14),
@@ -3584,6 +3585,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                         key: const ValueKey('body'),
                         title: 'Email Body',
                         icon: Icons.article_outlined,
+                        panelHeight: popupHeight,
                         child: SingleChildScrollView(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.all(14),
@@ -3598,6 +3600,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                             key: const ValueKey('recipients'),
                             title: 'Recipients (${email.recipients.length})',
                             icon: Icons.group_rounded,
+                            panelHeight: popupHeight,
                             child: ListView.builder(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               physics: const BouncingScrollPhysics(),
@@ -3797,6 +3800,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
               ),
             ),
             ),
+            ),
           ),
         );
       },
@@ -3836,11 +3840,14 @@ class _DetailsDialogState extends State<_DetailsDialog> {
     required Key key,
     required String title,
     required IconData icon,
+    required double panelHeight,
     required Widget child,
   }) {
-    return Padding(
+    return SizedBox(
       key: key,
-      padding: const EdgeInsets.all(20),
+      height: panelHeight,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3877,6 +3884,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -4089,14 +4097,21 @@ class _ScheduleModalState extends State<_ScheduleModal>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
-      _scheduleVideoCtrl = VideoPlayerController.asset(
-        'assets/scheduling_loader.mp4',
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      _scheduleVideoCtrl!.initialize().then((_) {
-        _scheduleVideoCtrl?.setLooping(true);
-        _scheduleVideoCtrl?.setVolume(0.0);
-      }).catchError((_) {});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Future.delayed(const Duration(milliseconds: 220), () {
+          if (!mounted) return;
+          final ctrl = VideoPlayerController.asset(
+            'assets/scheduling_loader.mp4',
+            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+          );
+          _scheduleVideoCtrl = ctrl;
+          ctrl.initialize().then((_) {
+            if (!mounted) return;
+            ctrl.setLooping(true);
+            ctrl.setVolume(0.0);
+          }).catchError((_) {});
+        });
+      });
     }
     _loadSenders();
     _loadTemplates();
@@ -4583,6 +4598,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
   Future<void> _submit() async {
     if (_isSubmitting) return;
+    setState(() => _isSubmitting = true);
+    try {
     final sender = _senderController.text.trim();
     if (!_isValidEmail(sender) || !_isAuthenticated) { _showMsg('sender', 'Authenticate a valid sender email first.'); return; }
     if (!DateHelpers.isFutureDmyTime(_dateController.text, _timeController.text, _isAm)) { _showMsg('date', 'Enter a valid future date and time.'); return; }
@@ -4714,7 +4731,6 @@ class _ScheduleModalState extends State<_ScheduleModal>
       }
     }
 
-    setState(() => _isSubmitting = true);
     try {
       String? submitError;
       final ok = await VideoProgressDialog.show(
@@ -4745,7 +4761,12 @@ class _ScheduleModalState extends State<_ScheduleModal>
     } catch (e) {
       _showMsg('date', 'Backend error: $e');
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted && !_savedOrSubmitted) setState(() => _isSubmitting = false);
+    }
+    } catch (e) {
+      _showMsg('date', 'Failed to create schedule: $e');
+    } finally {
+      if (mounted && !_savedOrSubmitted) setState(() => _isSubmitting = false);
     }
   }
 

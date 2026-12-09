@@ -23,6 +23,20 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyHighRefreshRate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyHighRefreshRate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyHighRefreshRate()
+    }
+
+    private fun applyHighRefreshRate() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             @Suppress("DEPRECATION")
             val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

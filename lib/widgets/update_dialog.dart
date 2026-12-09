@@ -15,53 +15,37 @@ class UpdateDialog extends StatefulWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'UpdateDialog',
-      barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 280),
+      barrierColor: Colors.black.withValues(alpha: 0.36),
+      transitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (context, anim1, anim2) {
         return UpdateDialog(initialResult: initialResult);
       },
       transitionBuilder: (context, anim1, anim2, child) {
-        final blurCurve = CurvedAnimation(
+        final curved = CurvedAnimation(
           parent: anim1,
-          curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+          curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
-        final cardCurve = CurvedAnimation(
-          parent: anim1,
-          curve: const Interval(0.18, 1.0, curve: Cubic(0.22, 1.0, 0.36, 1.0)),
-          reverseCurve: const Interval(0.0, 0.85, curve: Curves.easeInCubic),
-        );
-        final blur = (blurCurve.value * 9.0).clamp(0.0, 9.0);
         return Stack(
           children: [
             Positioned.fill(
               child: GestureDetector(
                 onTap: () => Navigator.of(context).maybePop(),
-                child: RepaintBoundary(
-                  child: blur > 0.1
-                      ? BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                          child: Container(
-                            color: Colors.black.withValues(alpha: 0.32 * blurCurve.value),
-                          ),
-                        )
-                      : Container(
-                          color: Colors.black.withValues(alpha: 0.32 * blurCurve.value),
-                        ),
+                child: FadeTransition(
+                  opacity: curved,
+                  child: RepaintBoundary(
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
                 ),
               ),
             ),
-            FadeTransition(
-              opacity: cardCurve,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.03),
-                  end: Offset.zero,
-                ).animate(cardCurve),
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.93, end: 1.0).animate(cardCurve),
-                  child: child,
-                ),
+            RepaintBoundary(
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+                child: FadeTransition(opacity: curved, child: child),
               ),
             ),
           ],

@@ -168,30 +168,21 @@ Widget buildGlassAppBarBackground({Color? tint}) {
   );
 }
 
-const Curve _framerCurve = Cubic(0.22, 1.0, 0.36, 1.0);
-const Curve _framerReverseCurve = Cubic(0.4, 0.0, 1.0, 1.0);
-
-/// Page route with opaque scaffold backing, staged blur-resolve, and Framer slide + scale + fade.
+/// Page route with opaque scaffold backing and fast 120Hz slide + fade transition.
 class BlurredPageRoute<T> extends PageRouteBuilder<T> {
   BlurredPageRoute({required WidgetBuilder builder})
       : super(
           opaque: true,
-          transitionDuration: const Duration(milliseconds: 290),
-          reverseTransitionDuration: const Duration(milliseconds: 210),
+          transitionDuration: const Duration(milliseconds: 210),
+          reverseTransitionDuration: const Duration(milliseconds: 180),
           pageBuilder: (context, animation, secondaryAnimation) => builder(context),
           transitionsBuilder: (context, animation, secondaryAnimation, child) {
             final curved = CurvedAnimation(
               parent: animation,
-              curve: _framerCurve,
-              reverseCurve: _framerReverseCurve,
-            );
-            final blurResolve = CurvedAnimation(
-              parent: animation,
-              curve: const Interval(0.08, 0.85, curve: Curves.easeOutCubic),
+              curve: Curves.easeOutCubic,
               reverseCurve: Curves.easeInCubic,
             );
-            final sigma = (1.0 - blurResolve.value) * 7.0;
-            // Opaque backing prevents the previous route from bleeding through during fade/blur.
+            // Opaque backing prevents the previous route from bleeding through during fade/slide.
             return ColoredBox(
               color: AppTheme.scaffoldBg(context),
               child: RepaintBoundary(
@@ -199,18 +190,10 @@ class BlurredPageRoute<T> extends PageRouteBuilder<T> {
                   opacity: curved,
                   child: SlideTransition(
                     position: Tween<Offset>(
-                      begin: const Offset(0.04, 0),
+                      begin: const Offset(0.03, 0),
                       end: Offset.zero,
                     ).animate(curved),
-                    child: ScaleTransition(
-                      scale: Tween<double>(begin: 0.985, end: 1.0).animate(curved),
-                      child: sigma > 0.1
-                          ? ImageFiltered(
-                              imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                              child: child,
-                            )
-                          : child,
-                    ),
+                    child: child,
                   ),
                 ),
               ),
@@ -219,7 +202,7 @@ class BlurredPageRoute<T> extends PageRouteBuilder<T> {
         );
 }
 
-/// Opens a dialog with staged backdrop blur first, followed by smooth Framer scale + slide + fade.
+/// Opens a dialog over a hardware-cached blur + translucent scrim with smooth 120Hz scale + fade.
 Future<T?> showBlurredDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -229,48 +212,35 @@ Future<T?> showBlurredDialog<T>({
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 280),
+    barrierColor: Colors.black.withValues(alpha: 0.42),
+    transitionDuration: const Duration(milliseconds: 190),
     pageBuilder: (ctx, animation, secondaryAnimation) => builder(ctx),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
-      final blurCurve = CurvedAnimation(
+      final curved = CurvedAnimation(
         parent: animation,
-        curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+        curve: Curves.easeOutCubic,
         reverseCurve: Curves.easeInCubic,
       );
-      final cardCurve = CurvedAnimation(
-        parent: animation,
-        curve: const Interval(0.18, 1.0, curve: _framerCurve),
-        reverseCurve: const Interval(0.0, 0.85, curve: _framerReverseCurve),
-      );
-      final sigma = (blurCurve.value * 8.0).clamp(0.0, 8.0);
       return Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: RepaintBoundary(
-              child: sigma > 0.1
-                  ? BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                      child: Container(
-                        color: Colors.black.withValues(alpha: 0.44 * blurCurve.value),
-                      ),
-                    )
-                  : Container(
-                      color: Colors.black.withValues(alpha: 0.44 * blurCurve.value),
-                    ),
+          FadeTransition(
+            opacity: curved,
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: const SizedBox.expand(),
+                ),
+              ),
             ),
           ),
           Center(
-            child: FadeTransition(
-              opacity: cardCurve,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.03),
-                  end: Offset.zero,
-                ).animate(cardCurve),
+            child: RepaintBoundary(
+              child: FadeTransition(
+                opacity: curved,
                 child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.93, end: 1.0).animate(cardCurve),
+                  scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
                   child: child,
                 ),
               ),
@@ -282,7 +252,7 @@ Future<T?> showBlurredDialog<T>({
   );
 }
 
-/// Opens a bottom sheet with staged backdrop blur first, followed by smooth Framer slide + scale + fade.
+/// Opens a bottom sheet over a hardware-cached blur with smooth 120Hz slide + fade.
 Future<T?> showBlurredBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -291,8 +261,8 @@ Future<T?> showBlurredBottomSheet<T>({
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 290),
+    barrierColor: Colors.black.withValues(alpha: 0.45),
+    transitionDuration: const Duration(milliseconds: 220),
     pageBuilder: (ctx, animation, secondaryAnimation) => SafeArea(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -303,43 +273,33 @@ Future<T?> showBlurredBottomSheet<T>({
       ),
     ),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
-      final blurCurve = CurvedAnimation(
+      final curved = CurvedAnimation(
         parent: animation,
-        curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+        curve: Curves.easeOutCubic,
         reverseCurve: Curves.easeInCubic,
       );
-      final sheetCurve = CurvedAnimation(
-        parent: animation,
-        curve: const Interval(0.16, 1.0, curve: _framerCurve),
-        reverseCurve: const Interval(0.0, 0.85, curve: _framerReverseCurve),
-      );
-      final sigma = (blurCurve.value * 8.0).clamp(0.0, 8.0);
       return Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: RepaintBoundary(
-              child: sigma > 0.1
-                  ? BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                      child: Container(
-                        color: Colors.black.withValues(alpha: 0.46 * blurCurve.value),
-                      ),
-                    )
-                  : Container(
-                      color: Colors.black.withValues(alpha: 0.46 * blurCurve.value),
-                    ),
+          FadeTransition(
+            opacity: curved,
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: const SizedBox.expand(),
+                ),
+              ),
             ),
           ),
-          FadeTransition(
-            opacity: sheetCurve,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, 0.09),
-                end: Offset.zero,
-              ).animate(sheetCurve),
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.97, end: 1.0).animate(sheetCurve),
+          RepaintBoundary(
+            child: FadeTransition(
+              opacity: curved,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.08),
+                  end: Offset.zero,
+                ).animate(curved),
                 child: child,
               ),
             ),
@@ -760,9 +720,9 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                     ),
                     Expanded(
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 220),
-                        switchInCurve: _framerCurve,
-                        switchOutCurve: _framerReverseCurve,
+                        duration: const Duration(milliseconds: 160),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
                         transitionBuilder: (child, anim) => FadeTransition(
                           opacity: anim,
                           child: SlideTransition(
@@ -821,21 +781,12 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
               const SizedBox(height: 8),
               // Animated Calendar Grid
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 230),
-                switchInCurve: _framerCurve,
-                switchOutCurve: _framerReverseCurve,
-                transitionBuilder: (child, anim) => AnimatedBuilder(
-                  animation: anim,
+                duration: const Duration(milliseconds: 170),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
                   child: child,
-                  builder: (context, c) {
-                    final sigma = (1.0 - anim.value) * 3.5;
-                    final faded = FadeTransition(opacity: anim, child: c);
-                    if (sigma <= 0.1) return faded;
-                    return ImageFiltered(
-                      imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                      child: faded,
-                    );
-                  },
                 ),
                 child: GridView.builder(
                   key: ValueKey('grid-${_displayedMonth.year}-${_displayedMonth.month}'),
@@ -861,9 +812,7 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: () => setState(() => _selectedDate = cellDate),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        curve: _framerCurve,
+                      child: Container(
                         decoration: BoxDecoration(
                           gradient: isSelected
                               ? const LinearGradient(

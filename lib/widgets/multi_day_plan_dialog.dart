@@ -1,5 +1,4 @@
 import 'dart:math' show min;
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import '../models/scheduled_email.dart';
 import '../services/backend_service.dart';
@@ -342,19 +341,12 @@ Future<bool?> showMultiDayPlanDialog(
                                     duration: const Duration(milliseconds: 220),
                                     curve: Curves.easeOutCubic,
                                     child: AnimatedSwitcher(
-                                      duration: const Duration(milliseconds: 220),
+                                      duration: const Duration(milliseconds: 180),
                                       switchInCurve: Curves.easeOutCubic,
                                       switchOutCurve: Curves.easeInCubic,
-                                      transitionBuilder: (child, anim) => AnimatedBuilder(
-                                        animation: anim,
+                                      transitionBuilder: (child, anim) => FadeTransition(
+                                        opacity: anim,
                                         child: child,
-                                        builder: (context, child) {
-                                          final sigma = (1.0 - anim.value) * 5.0;
-                                          return ImageFiltered(
-                                            imageFilter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-                                            child: FadeTransition(opacity: anim, child: child),
-                                          );
-                                        },
                                       ),
                                       child: isExpanded
                                           ? Column(
