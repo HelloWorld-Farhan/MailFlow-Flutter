@@ -65,7 +65,7 @@ void callbackDispatcher() {
       } catch (_) {}
 
       try {
-        final update = await UpdateService.checkForUpdates();
+        final update = await UpdateService.checkForUpdates(forceRefresh: true);
         if (update.hasUpdate && update.latestRelease != null) {
           final latestVer = update.latestRelease!.version;
           final prefs = await SharedPreferences.getInstance();
@@ -102,7 +102,7 @@ class BackgroundSyncService {
         _bgPollTaskName,
         _bgPollTaskName,
         frequency: const Duration(minutes: 15),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
         constraints: Constraints(networkType: NetworkType.connected),
       );
     } catch (_) {}

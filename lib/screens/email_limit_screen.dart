@@ -88,7 +88,32 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       _todayLimits = memLimits;
       _history = {todayKey: memLimits};
       _isLoading = false;
-    } else {
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final isV2 = prefs.getBool('device_sent_tracker_v2') ?? false;
+      final cachedTotal = isV2 ? (prefs.getInt('device_total_sent_v2') ?? 0) : 0;
+      final rawSenderTotals = isV2 ? prefs.getString('device_sender_totals_v2') : null;
+      final cachedSenders = await StorageService.getSenderEmails();
+      final seededTotals = <String, int>{
+        for (final s in cachedSenders)
+          if (s.trim().isNotEmpty) s.trim().toLowerCase(): 0,
+      };
+      if (rawSenderTotals != null && rawSenderTotals.isNotEmpty) {
+        (jsonDecode(rawSenderTotals) as Map<String, dynamic>).forEach((k, v) {
+          seededTotals[k] = (v as num).toInt();
+        });
+      }
+      if (mounted) {
+        setState(() {
+          _totalDeviceSent = cachedTotal;
+          _totalBySender
+            ..clear()
+            ..addAll(seededTotals);
+        });
+      }
+    } catch (_) {}
+    if (BackendService.cachedDailyLimits == null) {
       await BackendService.warmCacheFromDisk();
       final savedHistory = await StorageService.getDailyLimitsHistory();
       final todayKey = DateHelpers.todayDmy();

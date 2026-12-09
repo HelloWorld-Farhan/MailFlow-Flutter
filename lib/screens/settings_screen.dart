@@ -26,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   late TabController _tabController;
   List<TemplateItem> _subjects = [];
   List<TemplateItem> _bodies = [];
+  String? _deletingTemplateId;
   late final Future<Uint8List?> _defaultBrowserIconFuture;
 
   @override
@@ -572,67 +573,71 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                         const SizedBox(height: 16),
                         if (type == 'Body') ...[
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Email Body (HTML)',
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textSecondary(context),
+                          SizedBox(
+                            height: 32,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Email Body (HTML)',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.textSecondary(context),
+                                    ),
                                   ),
                                 ),
-                              ),
-                              if (activeTab == 0 && contentController.text.trim().isNotEmpty)
-                                IconButton(
-                                  tooltip: 'Delete Code',
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                  icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppTheme.errorRed),
-                                  onPressed: () async {
-                                    final confirmClear = await showBlurredDialog<bool>(
-                                      context: dialogContext,
-                                      builder: (cCtx) => AlertDialog(
-                                        backgroundColor: AppTheme.cardBg(cCtx),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                                        title: const Text(
-                                          'Delete HTML Code?',
-                                          style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700),
-                                        ),
-                                        content: const Text(
-                                          'This will clear the entire body code. You will need to write new HTML code before saving.',
-                                          style: TextStyle(fontFamily: 'Inter', fontSize: 13.5),
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () => Navigator.pop(cCtx, false),
-                                            child: const Text('Cancel', style: TextStyle(fontFamily: 'Inter', color: AppTheme.textMid)),
+                                if (activeTab == 0 && contentController.text.trim().isNotEmpty)
+                                  IconButton(
+                                    tooltip: 'Delete Code',
+                                    padding: EdgeInsets.zero,
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                                    icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppTheme.errorRed),
+                                    onPressed: () async {
+                                      final confirmClear = await showBlurredDialog<bool>(
+                                        context: dialogContext,
+                                        builder: (cCtx) => AlertDialog(
+                                          backgroundColor: AppTheme.cardBg(cCtx),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                          title: const Text(
+                                            'Delete HTML Code?',
+                                            style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700),
                                           ),
-                                          ElevatedButton(
-                                            style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppTheme.errorRed,
-                                              foregroundColor: Colors.white,
-                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                          content: const Text(
+                                            'This will clear the entire body code. You will need to write new HTML code before saving.',
+                                            style: TextStyle(fontFamily: 'Inter', fontSize: 13.5),
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(cCtx, false),
+                                              child: const Text('Cancel', style: TextStyle(fontFamily: 'Inter', color: AppTheme.textMid)),
                                             ),
-                                            onPressed: () => Navigator.pop(cCtx, true),
-                                            child: const Text('Delete Code', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600)),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                    if (confirmClear == true && dialogContext.mounted) {
-                                      setModalState(() {
-                                        contentController.clear();
-                                        contentError = null;
-                                        cachedLinksSource = '';
-                                        cachedLinks = const [];
-                                      });
-                                    }
-                                  },
-                                ),
-                            ],
+                                            ElevatedButton(
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: AppTheme.errorRed,
+                                                foregroundColor: Colors.white,
+                                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                              ),
+                                              onPressed: () => Navigator.pop(cCtx, true),
+                                              child: const Text('Delete Code', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600)),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirmClear == true && dialogContext.mounted) {
+                                        setModalState(() {
+                                          contentController.clear();
+                                          contentError = null;
+                                          cachedLinksSource = '';
+                                          cachedLinks = const [];
+                                        });
+                                      }
+                                    },
+                                  ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 8),
                           Container(
@@ -1054,6 +1059,8 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   Future<void> _deleteTemplate(TemplateItem item) async {
+    if (_deletingTemplateId != null) return;
+    setState(() => _deletingTemplateId = item.id);
     try {
       final campaigns = await BackendService.fetchCampaigns().timeout(const Duration(seconds: 8));
       final blocking = campaigns.where((c) {
@@ -1066,6 +1073,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             .take(3)
             .join(', ');
         if (!mounted) return;
+        setState(() => _deletingTemplateId = null);
         await showBlurredDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -1099,6 +1107,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       }
     } catch (_) {}
 
+    if (mounted) setState(() => _deletingTemplateId = null);
     if (!mounted) return;
     final bool? confirm = await showBlurredDialog<bool>(
       context: context,
@@ -1472,8 +1481,14 @@ class _SettingsScreenState extends State<SettingsScreen>
                       IconButton(
                         tooltip: 'Delete',
                         visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed, size: 20),
-                        onPressed: () => _deleteTemplate(item),
+                        icon: _deletingTemplateId == item.id
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.errorRed),
+                              )
+                            : const Icon(Icons.delete_rounded, color: AppTheme.errorRed, size: 20),
+                        onPressed: _deletingTemplateId == item.id ? null : () => _deleteTemplate(item),
                       ),
                     ],
                   ),

@@ -1883,7 +1883,7 @@ class _EmailCard extends StatelessWidget {
                                       ? item.scheduleName!
                                       : (item.subject.isNotEmpty ? item.subject : '(No Subject)'),
                                   style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w600, fontSize: 15, color: AppTheme.textPrimary(context)),
-                                  maxLines: 2, overflow: TextOverflow.ellipsis,
+                                  maxLines: 1, overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -3586,18 +3586,111 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                           ),
                         ),
                       )
-                    : _activePanel == 'body'
+                    : _activePanel == 'template'
                     ? _buildSubPanel(
-                        key: const ValueKey('body'),
-                        title: 'Email Body',
-                        icon: Icons.article_outlined,
+                        key: const ValueKey('template'),
+                        title: 'Template',
+                        icon: Icons.description_outlined,
                         panelHeight: popupHeight,
                         child: SingleChildScrollView(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.all(14),
-                          child: HtmlPreviewBox(
-                            htmlContent: email.body.isEmpty ? '<p>(Empty body)</p>' : email.body,
-                            minHeight: 160,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.subject_rounded, size: 15, color: AppTheme.primaryBlue),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Subject Template',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textSecondary(context),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        (email.subjectTemplateName != null && email.subjectTemplateName!.trim().isNotEmpty)
+                                            ? email.subjectTemplateName!.trim()
+                                            : 'Custom Subject',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.primaryBlue,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                email.subject.isEmpty ? '(No Subject)' : email.subject,
+                                style: TextStyle(
+                                  fontFamily: 'Outfit',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary(context),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  const Icon(Icons.article_outlined, size: 15, color: AppTheme.primaryBlue),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Body Template',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textSecondary(context),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        (email.bodyTemplateName != null && email.bodyTemplateName!.trim().isNotEmpty)
+                                            ? email.bodyTemplateName!.trim()
+                                            : 'Custom Body',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.primaryBlue,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              HtmlPreviewBox(
+                                htmlContent: email.body.isEmpty ? '<p>(Empty body)</p>' : email.body,
+                                minHeight: 160,
+                              ),
+                            ],
                           ),
                         ),
                       )
@@ -3775,13 +3868,13 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                   ] else ...[
                                     _infoRow(Icons.subject_rounded, 'Subject', email.subject.isEmpty ? '(No Subject)' : email.subject),
                                     const SizedBox(height: 8),
-                                    _panelTrigger(
-                                      icon: Icons.article_outlined,
-                                      label: 'Body',
-                                      onTap: () => setState(() => _activePanel = 'body'),
-                                    ),
-                                    const SizedBox(height: 10),
                                   ],
+                                  _panelTrigger(
+                                    icon: Icons.description_outlined,
+                                    label: 'Template',
+                                    onTap: () => setState(() => _activePanel = 'template'),
+                                  ),
+                                  const SizedBox(height: 10),
                                   _panelTrigger(
                                     icon: Icons.group_rounded,
                                     label: 'Recipients (${email.recipients.length})',
@@ -5232,6 +5325,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   TextField(
                     controller: _scheduleNameController,
                     enabled: !_isDraftNameLocked,
+                    maxLength: 30,
+                    maxLengthEnforcement: MaxLengthEnforcement.enforced,
                     decoration: InputDecoration(
                       hintText: 'My Weekly Update Blast',
                       prefixIcon: const Icon(Icons.label_outline, size: 18),
@@ -6416,6 +6511,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       Expanded(
                         child: _DateFieldWithQuickButtons(
                           controller: _dateController,
+                          timeController: _timeController,
+                          isAm: _isAm,
                           allowWeekend: _sendType == 'Single',
                           onTodayPicked: () {
                             if (DateTime.now().hour >= 12 && _isAm) {
@@ -6528,30 +6625,92 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
 class _DateFieldWithQuickButtons extends StatelessWidget {
   final TextEditingController controller;
+  final TextEditingController? timeController;
+  final bool? isAm;
   final bool allowWeekend;
   final VoidCallback? onTodayPicked;
   const _DateFieldWithQuickButtons({
     required this.controller,
+    this.timeController,
+    this.isAm,
     this.allowWeekend = true,
     this.onTodayPicked,
   });
 
   static String _formatDate(DateTime dt) => DateHelpers.formatDmy(dt);
 
+  static String _shortDay(String full) => full.length >= 3 ? full.substring(0, 3) : full;
+
+  DateTime _nextValidDay(DateTime start) {
+    var d = DateTime(start.year, start.month, start.day);
+    if (!allowWeekend) {
+      while (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday) {
+        d = d.add(const Duration(days: 1));
+      }
+    }
+    return d;
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
-    return ValueListenableBuilder<TextEditingValue>(
-      valueListenable: controller,
-      builder: (context, value, child) {
-        final trimmed = value.text.trim();
+    final listenable = timeController != null
+        ? Listenable.merge([controller, timeController!])
+        : controller;
+    return AnimatedBuilder(
+      animation: listenable,
+      builder: (context, _) {
+        final trimmed = controller.text.trim();
         final weekdayStr = DateHelpers.weekdayName(trimmed);
+        final now = DateTime.now();
         final todayStr = DateHelpers.todayDmy();
-        final tomorrowStr = _formatDate(DateTime.now().add(const Duration(days: 1)));
-        final todayDay = DateHelpers.weekdayName(todayStr);
-        final tomorrowDay = DateHelpers.weekdayName(tomorrowStr);
-        final isTodaySelected = trimmed == todayStr;
-        final isTomorrowSelected = trimmed == tomorrowStr;
+        final bool canScheduleToday = (timeController == null || isAm == null || timeController!.text.trim().length < 4)
+            ? true
+            : DateHelpers.isFutureDmyTime(todayStr, timeController!.text, isAm!);
+
+        final todayIsWeekend = DateHelpers.isWeekendDmy(todayStr);
+        final todayAllowed = canScheduleToday && (allowWeekend || !todayIsWeekend);
+
+        late final DateTime opt1Date;
+        late final DateTime opt2Date;
+        late final String opt1Prefix;
+        late final String opt2Prefix;
+
+        if (canScheduleToday) {
+          opt1Date = DateTime(now.year, now.month, now.day);
+          opt2Date = opt1Date.add(const Duration(days: 1));
+          opt1Prefix = 'Today';
+          opt2Prefix = 'Tomorrow';
+        } else {
+          opt1Date = _nextValidDay(now.add(const Duration(days: 1)));
+          opt2Date = _nextValidDay(opt1Date.add(const Duration(days: 1)));
+          final tomorrowOnly = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+          opt1Prefix = (opt1Date.year == tomorrowOnly.year &&
+                  opt1Date.month == tomorrowOnly.month &&
+                  opt1Date.day == tomorrowOnly.day)
+              ? 'Tomorrow'
+              : DateHelpers.weekdayName(_formatDate(opt1Date));
+          opt2Prefix = DateHelpers.weekdayName(_formatDate(opt2Date));
+
+          if (trimmed == todayStr) {
+            final fallbackStr = _formatDate(opt1Date);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (controller.text.trim() == todayStr) {
+                controller.value = TextEditingValue(
+                  text: fallbackStr,
+                  selection: TextSelection.collapsed(offset: fallbackStr.length),
+                );
+              }
+            });
+          }
+        }
+
+        final opt1Str = _formatDate(opt1Date);
+        final opt2Str = _formatDate(opt2Date);
+        final opt1Day = DateHelpers.weekdayName(opt1Str);
+        final opt2Day = DateHelpers.weekdayName(opt2Str);
+        final isOpt1Selected = trimmed == opt1Str;
+        final isOpt2Selected = trimmed == opt2Str;
 
         void selectDate(String dmy, {bool isToday = false}) {
           FocusManager.instance.primaryFocus?.unfocus();
@@ -6562,10 +6721,15 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
           if (isToday) onTodayPicked?.call();
         }
 
-        final todayIsWeekend = DateHelpers.isWeekendDmy(todayStr);
-        final tmrwIsWeekend = DateHelpers.isWeekendDmy(tomorrowStr);
-        final todayDisabled = !allowWeekend && todayIsWeekend;
-        final tmrwDisabled = !allowWeekend && tmrwIsWeekend;
+        final opt1Disabled = canScheduleToday && !todayAllowed;
+        final opt2Disabled = canScheduleToday && !allowWeekend && DateHelpers.isWeekendDmy(opt2Str);
+
+        String buildLabel(String prefix, String dayName, bool selected, bool disabled) {
+          if (disabled) return '${_shortDay(dayName)} • Off';
+          if (selected) return dayName;
+          if (prefix == dayName) return dayName;
+          return '$prefix (${_shortDay(dayName)})';
+        }
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -6585,42 +6749,34 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                 Expanded(
                   child: _quickDateChip(
                     context,
-                    label: todayDisabled
-                        ? '${todayDay.length >= 3 ? todayDay.substring(0, 3) : todayDay} • Off'
-                        : (isTodaySelected
-                            ? todayDay
-                            : 'Today (${todayDay.length >= 3 ? todayDay.substring(0, 3) : todayDay})'),
-                    isSelected: isTodaySelected && !todayDisabled,
-                    isDisabled: todayDisabled,
+                    label: buildLabel(opt1Prefix, opt1Day, isOpt1Selected, opt1Disabled),
+                    isSelected: isOpt1Selected && !opt1Disabled,
+                    isDisabled: opt1Disabled,
                     accent: accent,
-                    onTap: todayDisabled ? null : () => selectDate(todayStr, isToday: true),
+                    onTap: opt1Disabled ? null : () => selectDate(opt1Str, isToday: canScheduleToday),
                   ),
                 ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: _quickDateChip(
                     context,
-                    label: tmrwDisabled
-                        ? '${tomorrowDay.length >= 3 ? tomorrowDay.substring(0, 3) : tomorrowDay} • Off'
-                        : (isTomorrowSelected
-                            ? tomorrowDay
-                            : 'Tomorrow (${tomorrowDay.length >= 3 ? tomorrowDay.substring(0, 3) : tomorrowDay})'),
-                    isSelected: isTomorrowSelected && !tmrwDisabled,
-                    isDisabled: tmrwDisabled,
+                    label: buildLabel(opt2Prefix, opt2Day, isOpt2Selected, opt2Disabled),
+                    isSelected: isOpt2Selected && !opt2Disabled,
+                    isDisabled: opt2Disabled,
                     accent: accent,
-                    onTap: tmrwDisabled ? null : () => selectDate(tomorrowStr),
+                    onTap: opt2Disabled ? null : () => selectDate(opt2Str),
                   ),
                 ),
               ],
             ),
-            if ((todayDisabled || tmrwDisabled) && weekdayStr.isEmpty) ...[
+            if ((opt1Disabled || opt2Disabled) && weekdayStr.isEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                todayDisabled && tmrwDisabled
-                    ? 'Today ($todayDay) & Tomorrow ($tomorrowDay) are weekend off'
-                    : (todayDisabled
-                        ? 'Today ($todayDay) is weekend off'
-                        : 'Tomorrow ($tomorrowDay) is weekend off'),
+                opt1Disabled && opt2Disabled
+                    ? 'Today ($opt1Day) & Tomorrow ($opt2Day) are weekend off'
+                    : (opt1Disabled
+                        ? 'Today ($opt1Day) is weekend off'
+                        : 'Tomorrow ($opt2Day) is weekend off'),
                 style: TextStyle(
                   fontSize: 10.5,
                   color: AppTheme.textSecondary(context),
@@ -6629,7 +6785,7 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
                 ),
               ),
             ],
-            if (weekdayStr.isNotEmpty && !isTodaySelected && !isTomorrowSelected) ...[
+            if (weekdayStr.isNotEmpty && !isOpt1Selected && !isOpt2Selected) ...[
               const SizedBox(height: 4),
               Text(
                 weekdayStr,
@@ -6949,6 +7105,8 @@ class _ResendModalState extends State<_ResendModal> {
                     Expanded(
                       child: _DateFieldWithQuickButtons(
                         controller: _dateController,
+                        timeController: _timeController,
+                        isAm: _isAm,
                         allowWeekend: widget.email.type == 'Single',
                         onTodayPicked: () {
                           if (DateTime.now().hour >= 12 && _isAm) {

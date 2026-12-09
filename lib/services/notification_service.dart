@@ -174,6 +174,12 @@ class NotificationService {
     if (!_isSupported) return false;
     if (_isAndroid) {
       try {
+        final androidPlugin = _notificationsPlugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        final enabled = await androidPlugin?.areNotificationsEnabled();
+        if (enabled != null) return enabled;
+      } catch (_) {}
+      try {
         if (!(await Permission.notification.isGranted)) return false;
       } catch (_) {}
     }
