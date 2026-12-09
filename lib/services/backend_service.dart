@@ -230,11 +230,19 @@ class BackendService {
       'pdfName': email.pdfName,
       'scheduledDate': email.scheduledDate,
       'scheduledTime': email.scheduledTime,
-      if (email.isMerged)
+      if (email.isMerged ||
+          (email.subjectTemplateName != null && email.subjectTemplateName!.isNotEmpty) ||
+          (email.bodyTemplateName != null && email.bodyTemplateName!.isNotEmpty))
         'mergeMeta': {
-          'mergedSourceIds': email.mergedSourceIds,
-          'mergeContributions': email.mergeContributions,
-          'mergeSourceNames': email.mergeSourceNames,
+          if (email.isMerged) ...{
+            'mergedSourceIds': email.mergedSourceIds,
+            'mergeContributions': email.mergeContributions,
+            'mergeSourceNames': email.mergeSourceNames,
+          },
+          if (email.subjectTemplateName != null && email.subjectTemplateName!.isNotEmpty)
+            'subjectTemplateName': email.subjectTemplateName,
+          if (email.bodyTemplateName != null && email.bodyTemplateName!.isNotEmpty)
+            'bodyTemplateName': email.bodyTemplateName,
         },
     };
 
@@ -253,6 +261,25 @@ class BackendService {
 
   static Future<void> pauseCampaign(String id) async {
     await _sendWorkerRequest('POST', '/campaigns/$id/pause', errorLabel: 'Pause failed');
+    _changesController.add(null);
+  }
+
+  /// Dynamically updates subject/body on an active, paused, or scheduled campaign.
+  static Future<void> updateCampaignContent({
+    required String id,
+    String? subject,
+    String? body,
+  }) async {
+    await _sendWorkerRequest(
+      'PATCH',
+      '/campaigns/$id',
+      body: {
+        if (subject != null) 'subject': subject,
+        if (body != null) 'body': body,
+      },
+      timeout: const Duration(seconds: 20),
+      errorLabel: 'Template sync failed',
+    );
     _changesController.add(null);
   }
 
@@ -685,6 +712,8 @@ class BackendService {
       recipientSendTimes: sendTimes,
       scheduledSendTimes: scheduledTimes,
       isMerged: isMerged,
+      subjectTemplateName: mergeMeta?['subjectTemplateName']?.toString(),
+      bodyTemplateName: mergeMeta?['bodyTemplateName']?.toString(),
       mergedSourceIds: mergeMeta?['mergedSourceIds'] != null
           ? List<String>.from(mergeMeta!['mergedSourceIds'] as List)
           : [],

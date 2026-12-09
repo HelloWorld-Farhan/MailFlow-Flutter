@@ -110,6 +110,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _initVersionAndCheckUpdate();
     });
     _scheduleMidnightReset();
+    WidgetsBinding.instance.addPostFrameCallback((_) => VideoPreloader.warmAll());
   }
 
   void _scheduleMidnightReset() {
@@ -2676,96 +2677,101 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                 ],
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _searchCtrl,
-                decoration: InputDecoration(
-                  hintText: 'Search email...',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  suffixIcon: _searchCtrl.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear_rounded, size: 16),
-                          onPressed: () => _searchCtrl.clear(),
-                        )
-                      : null,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchCtrl,
+                      decoration: InputDecoration(
+                        hintText: 'Search email...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        suffixIcon: _searchCtrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 16),
+                                onPressed: () => _searchCtrl.clear(),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: _openDateCalendar,
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: _dateSearchCtrl.text.isNotEmpty ? accent : AppTheme.surfaceBg(context),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: _dateSearchCtrl.text.isNotEmpty ? accent : AppTheme.border(context),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.calendar_month_rounded,
+                            size: 16,
+                            color: _dateSearchCtrl.text.isNotEmpty ? Colors.white : accent,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _dateSearchCtrl.text.isNotEmpty ? _dateSearchCtrl.text : 'Calendar',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: _dateSearchCtrl.text.isNotEmpty
+                                  ? Colors.white
+                                  : AppTheme.textPrimary(context),
+                            ),
+                          ),
+                          if (_dateSearchCtrl.text.isNotEmpty) ...[
+                            const SizedBox(width: 5),
+                            GestureDetector(
+                              onTap: () => _dateSearchCtrl.clear(),
+                              child: const Icon(Icons.close_rounded, size: 14, color: Colors.white),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: [
-                    ...filters.map((f) {
-                      final selected = _selectedFilter == f;
-                      final count = _countFor(f);
-                      final label = f == 'PDF' ? 'File' : f;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(
-                            '$label ($count)',
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: selected ? Colors.white : AppTheme.textPrimary(context),
-                            ),
-                          ),
-                          selected: selected,
-                          selectedColor: AppTheme.primaryBlue,
-                          backgroundColor: AppTheme.surfaceBg(context),
-                          side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
-                          showCheckmark: false,
-                          onSelected: (_) => setState(() => _selectedFilter = f),
-                        ),
-                      );
-                    }),
-                    Padding(
+                  children: filters.map((f) {
+                    final selected = _selectedFilter == f;
+                    final count = _countFor(f);
+                    final label = f == 'PDF' ? 'File' : f;
+                    return Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: ActionChip(
-                        avatar: Icon(
-                          Icons.calendar_month_rounded,
-                          size: 15,
-                          color: _dateSearchCtrl.text.isNotEmpty ? Colors.white : accent,
+                      child: ChoiceChip(
+                        label: Text(
+                          '$label ($count)',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? Colors.white : AppTheme.textPrimary(context),
+                          ),
                         ),
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _dateSearchCtrl.text.isNotEmpty
-                                  ? 'Calendar: ${_dateSearchCtrl.text}'
-                                  : 'Calendar',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: _dateSearchCtrl.text.isNotEmpty
-                                    ? Colors.white
-                                    : AppTheme.textPrimary(context),
-                              ),
-                            ),
-                            if (_dateSearchCtrl.text.isNotEmpty) ...[
-                              const SizedBox(width: 4),
-                              GestureDetector(
-                                onTap: () => _dateSearchCtrl.clear(),
-                                child: const Icon(Icons.close_rounded, size: 13, color: Colors.white),
-                              ),
-                            ],
-                          ],
-                        ),
-                        backgroundColor: _dateSearchCtrl.text.isNotEmpty
-                            ? accent
-                            : AppTheme.surfaceBg(context),
-                        side: BorderSide(
-                          color: _dateSearchCtrl.text.isNotEmpty
-                              ? accent
-                              : AppTheme.border(context),
-                        ),
-                        onPressed: _openDateCalendar,
+                        selected: selected,
+                        selectedColor: AppTheme.primaryBlue,
+                        backgroundColor: AppTheme.surfaceBg(context),
+                        side: BorderSide(color: selected ? AppTheme.primaryBlue : AppTheme.border(context)),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _selectedFilter = f),
                       ),
-                    ),
-                  ],
+                    );
+                  }).toList(),
                 ),
               ),
               const SizedBox(height: 10),
@@ -3589,9 +3595,9 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                         child: SingleChildScrollView(
                           physics: const BouncingScrollPhysics(),
                           padding: const EdgeInsets.all(14),
-                          child: SelectableText(
-                            email.body.isEmpty ? '(Empty body)' : email.body,
-                            style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textPrimary(context), height: 1.45),
+                          child: HtmlPreviewBox(
+                            htmlContent: email.body.isEmpty ? '<p>(Empty body)</p>' : email.body,
+                            minHeight: 160,
                           ),
                         ),
                       )
@@ -4097,20 +4103,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        Future.delayed(const Duration(milliseconds: 220), () {
-          if (!mounted) return;
-          final ctrl = VideoPlayerController.asset(
-            'assets/scheduling_loader.mp4',
-            videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-          );
-          _scheduleVideoCtrl = ctrl;
-          ctrl.initialize().then((_) {
-            if (!mounted) return;
-            ctrl.setLooping(true);
-            ctrl.setVolume(0.0);
-          }).catchError((_) {});
-        });
+      VideoPreloader.obtain('assets/scheduling_loader.mp4').then((ctrl) {
+        if (mounted) _scheduleVideoCtrl = ctrl;
       });
     }
     _loadSenders();
@@ -4294,7 +4288,6 @@ class _ScheduleModalState extends State<_ScheduleModal>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _scheduleVideoCtrl?.dispose();
     _senderLookupDebounce?.cancel();
     _senderController.dispose();
     _scheduleNameController.dispose();
@@ -4709,6 +4702,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
       delayMinutes: _delayMinutes,
       forceWeekend: _sendType == 'Single',
       createdAt: widget.editEmail?.createdAt ?? DateHelpers.todayDmy(),
+      subjectTemplateName: _useSavedFormat ? _selectedSubject?.name : null,
+      bodyTemplateName: _useSavedFormat ? _selectedBody?.name : null,
     );
 
     // â”€â”€ PDF Conflict check for future dates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -5029,6 +5024,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
       dailyLimit: int.tryParse(_dailyLimitController.text.trim()) ?? 40,
       delayMinutes: _delayMinutes,
       forceWeekend: true,
+      subjectTemplateName: _useSavedFormat ? _selectedSubject?.name : null,
+      bodyTemplateName: _useSavedFormat ? _selectedBody?.name : null,
     );
     await StorageService.saveDraft(draft);
     widget.onDraftChanged?.call();
@@ -6107,11 +6104,16 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   if (_sendType == 'PDF') ...[
                     const SizedBox(height: 10),
                     Builder(builder: (_) {
-                      final chosen = (int.tryParse(_dailyLimitController.text.trim()) ?? 40).clamp(1, 50);
+                      final rawLimit = _dailyLimitController.text.trim();
+                      final parsed = int.tryParse(rawLimit);
+                      final invalidLimit = rawLimit.isEmpty || parsed == null || parsed < 1 || parsed > 50;
+                      final chosen = (parsed ?? 40).clamp(1, 50);
                       final remStart = (50 - _currentSenderUsage).clamp(0, 50);
-                      final helper = _currentSenderUsage > 0 && remStart < chosen
-                          ? '$remStart remaining on start day, then $chosen/day on next days (max 50/day).'
-                          : 'Max 50/day. Campaign sends up to $chosen emails each day.';
+                      final helper = invalidLimit
+                          ? null
+                          : (_currentSenderUsage > 0 && remStart < chosen
+                              ? '$remStart remaining on start day, then $chosen/day on next days (max 50/day).'
+                              : 'Max 50/day. Campaign sends up to $chosen emails each day.');
                       return TextField(
                         controller: _dailyLimitController,
                         keyboardType: TextInputType.number,
@@ -6122,6 +6124,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                           prefixIcon: const Icon(Icons.speed_rounded, size: 18),
                           helperText: helper,
                           helperMaxLines: 2,
+                          errorText: invalidLimit ? 'Enter between 1 and 50 emails per day (max 50).' : null,
                         ),
                       );
                     }),
@@ -6492,7 +6495,12 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       width: double.infinity,
                       height: 54,
                       child: ElevatedButton(
-                        onPressed: _isSubmitting ? null : _submit,
+                        onPressed: (_isSubmitting ||
+                                (_sendType == 'PDF' &&
+                                    ((int.tryParse(_dailyLimitController.text.trim()) ?? 0) < 1 ||
+                                        (int.tryParse(_dailyLimitController.text.trim()) ?? 0) > 50)))
+                            ? null
+                            : _submit,
                         child: _isSubmitting
                             ? const SizedBox(
                                 width: 22,

@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' as import_services;
 import 'package:url_launcher/url_launcher.dart';
+import '../models/scheduled_email.dart';
 import '../models/template_item.dart';
+import '../services/backend_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/glass_widgets.dart';
@@ -570,14 +572,67 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ],
                         const SizedBox(height: 16),
                         if (type == 'Body') ...[
-                          Text(
-                            'Email Body (HTML)',
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textSecondary(context),
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Email Body (HTML)',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppTheme.textSecondary(context),
+                                  ),
+                                ),
+                              ),
+                              if (activeTab == 0 && contentController.text.trim().isNotEmpty)
+                                IconButton(
+                                  tooltip: 'Delete Code',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                  icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppTheme.errorRed),
+                                  onPressed: () async {
+                                    final confirmClear = await showBlurredDialog<bool>(
+                                      context: dialogContext,
+                                      builder: (cCtx) => AlertDialog(
+                                        backgroundColor: AppTheme.cardBg(cCtx),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                                        title: const Text(
+                                          'Delete HTML Code?',
+                                          style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700),
+                                        ),
+                                        content: const Text(
+                                          'This will clear the entire body code. You will need to write new HTML code before saving.',
+                                          style: TextStyle(fontFamily: 'Inter', fontSize: 13.5),
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () => Navigator.pop(cCtx, false),
+                                            child: const Text('Cancel', style: TextStyle(fontFamily: 'Inter', color: AppTheme.textMid)),
+                                          ),
+                                          ElevatedButton(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.errorRed,
+                                              foregroundColor: Colors.white,
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                            ),
+                                            onPressed: () => Navigator.pop(cCtx, true),
+                                            child: const Text('Delete Code', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600)),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirmClear == true && dialogContext.mounted) {
+                                      setModalState(() {
+                                        contentController.clear();
+                                        contentError = null;
+                                        cachedLinksSource = '';
+                                        cachedLinks = const [];
+                                      });
+                                    }
+                                  },
+                                ),
+                            ],
                           ),
                           const SizedBox(height: 8),
                           Container(
@@ -885,6 +940,14 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 setModalState(() => nameError = 'Please enter a template name.');
                                 return;
                               }
+                              final existingPool = type == 'Subject' ? _subjects : _bodies;
+                              final hasDuplicateName = existingPool.any(
+                                (t) => t.id != editItem?.id && t.name.trim().toLowerCase() == name.toLowerCase(),
+                              );
+                              if (hasDuplicateName) {
+                                setModalState(() => nameError = 'A $type template named "$name" already exists. Use a unique name.');
+                                return;
+                              }
                               if (content.trim().isEmpty) {
                                 setModalState(() => contentError = type == 'Subject'
                                     ? 'Please enter a subject line.'
@@ -903,8 +966,13 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 type: type,
                               );
 
+                              int syncedCount = 0;
                               if (editItem != null) {
                                 await StorageService.updateTemplate(template);
+                                syncedCount = await _syncUpdatedTemplateToSchedules(
+                                  previous: editItem,
+                                  updated: template,
+                                );
                               } else {
                                 await StorageService.saveTemplate(template);
                               }
@@ -917,7 +985,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                               if (mounted) {
                                 AppTheme.showThemedSnackBar(
                                   this.context,
-                                  '$type template saved on device',
+                                  syncedCount > 0
+                                      ? '$type template saved & synced to $syncedCount schedule(s)'
+                                      : '$type template saved on device',
                                   accentColor: AppTheme.successGreen,
                                 );
                               }
@@ -937,7 +1007,99 @@ class _SettingsScreenState extends State<SettingsScreen>
     );
   }
 
-  Future<void> _deleteTemplate(String id) async {
+  bool _scheduleUsesTemplate(ScheduledEmail c, String type, String name, String content) {
+    final normName = name.trim().toLowerCase();
+    if (type == 'Subject') {
+      final bound = c.subjectTemplateName?.trim().toLowerCase();
+      if (bound != null && bound.isNotEmpty) return bound == normName;
+      return c.subject.trim() == content.trim();
+    } else {
+      final bound = c.bodyTemplateName?.trim().toLowerCase();
+      if (bound != null && bound.isNotEmpty) return bound == normName;
+      return c.body.trim() == content.trim();
+    }
+  }
+
+  Future<int> _syncUpdatedTemplateToSchedules({
+    required TemplateItem previous,
+    required TemplateItem updated,
+  }) async {
+    int synced = 0;
+    try {
+      final drafts = await StorageService.getDrafts();
+      for (final d in drafts) {
+        if (!_scheduleUsesTemplate(d, updated.type, previous.name, previous.content)) continue;
+        final next = updated.type == 'Subject'
+            ? d.copyWith(subject: updated.content, subjectTemplateName: updated.name)
+            : d.copyWith(body: updated.content, bodyTemplateName: updated.name);
+        await StorageService.saveDraft(next);
+        synced++;
+      }
+    } catch (_) {}
+
+    try {
+      final campaigns = await BackendService.fetchCampaigns().timeout(const Duration(seconds: 10));
+      for (final c in campaigns) {
+        if (c.status == 'Success' || c.status.startsWith('Failed')) continue;
+        if (!_scheduleUsesTemplate(c, updated.type, previous.name, previous.content)) continue;
+        await BackendService.updateCampaignContent(
+          id: c.id,
+          subject: updated.type == 'Subject' ? updated.content : null,
+          body: updated.type == 'Body' ? updated.content : null,
+        );
+        synced++;
+      }
+    } catch (_) {}
+    return synced;
+  }
+
+  Future<void> _deleteTemplate(TemplateItem item) async {
+    try {
+      final campaigns = await BackendService.fetchCampaigns().timeout(const Duration(seconds: 8));
+      final blocking = campaigns.where((c) {
+        if (c.status == 'Success' || c.status.startsWith('Failed')) return false;
+        return _scheduleUsesTemplate(c, item.type, item.name, item.content);
+      }).toList();
+      if (blocking.isNotEmpty) {
+        final names = blocking
+            .map((c) => (c.scheduleName != null && c.scheduleName!.trim().isNotEmpty) ? c.scheduleName!.trim() : c.senderEmail)
+            .take(3)
+            .join(', ');
+        if (!mounted) return;
+        await showBlurredDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: AppTheme.cardBg(ctx),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: const Row(
+              children: [
+                Icon(Icons.lock_outline_rounded, color: AppTheme.warningAmber, size: 22),
+                SizedBox(width: 8),
+                Text('Template In Use', style: TextStyle(fontFamily: 'Outfit', fontWeight: FontWeight.w700)),
+              ],
+            ),
+            content: Text(
+              'Cannot delete "${item.name}" while pending or ongoing schedule(s) ($names) are using it.\n\nDelete those schedules first, or edit this template to update them.',
+              style: const TextStyle(fontFamily: 'Inter', fontSize: 13.5, height: 1.45),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.primaryBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                child: const Text('Got It', style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
     final bool? confirm = await showBlurredDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -960,7 +1122,7 @@ class _SettingsScreenState extends State<SettingsScreen>
 
     if (confirm != true) return;
 
-    await StorageService.deleteTemplate(id);
+    await StorageService.deleteTemplate(item.id);
     _loadTemplates();
   }
 
@@ -1311,7 +1473,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                         tooltip: 'Delete',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.delete_rounded, color: AppTheme.errorRed, size: 20),
-                        onPressed: () => _deleteTemplate(item.id),
+                        onPressed: () => _deleteTemplate(item),
                       ),
                     ],
                   ),

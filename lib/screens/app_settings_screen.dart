@@ -589,6 +589,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
         : (release != null ? [release] : const <ReleaseInfo>[]);
     final expanded = <String>{};
 
+    VideoPreloader.obtain('assets/feedback_loader.mp4');
     showBlurredDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(

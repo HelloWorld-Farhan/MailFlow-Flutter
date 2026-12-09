@@ -51,6 +51,10 @@ class ScheduledEmail {
   /// Exact local timestamp when the campaign finished sending.
   final DateTime? completedAt;
 
+  /// Optional unique template names bound to this schedule for dynamic updates.
+  final String? subjectTemplateName;
+  final String? bodyTemplateName;
+
   ScheduledEmail({
     required this.id,
     required this.senderEmail,
@@ -80,6 +84,8 @@ class ScheduledEmail {
     int? lastUpdateEpoch,
     this.nextSendAt,
     this.completedAt,
+    this.subjectTemplateName,
+    this.bodyTemplateName,
   })  : recipientStatuses = recipientStatuses ?? {},
         recipientSendTimes = recipientSendTimes ?? {},
         scheduledSendTimes = scheduledSendTimes ?? {},
@@ -119,6 +125,8 @@ class ScheduledEmail {
     bool autoUpdateEpoch = true,
     DateTime? nextSendAt,
     DateTime? completedAt,
+    String? subjectTemplateName,
+    String? bodyTemplateName,
   }) {
     return ScheduledEmail(
       id: id ?? this.id,
@@ -148,6 +156,8 @@ class ScheduledEmail {
       lastUpdateEpoch: autoUpdateEpoch ? DateTime.now().millisecondsSinceEpoch : (lastUpdateEpoch ?? this.lastUpdateEpoch),
       nextSendAt: nextSendAt ?? this.nextSendAt,
       completedAt: completedAt ?? this.completedAt,
+      subjectTemplateName: subjectTemplateName ?? this.subjectTemplateName,
+      bodyTemplateName: bodyTemplateName ?? this.bodyTemplateName,
     );
   }
 
@@ -180,6 +190,8 @@ class ScheduledEmail {
       'lastUpdateEpoch': lastUpdateEpoch,
       'nextSendAt': nextSendAt?.toIso8601String(),
       'completedAt': completedAt?.toIso8601String(),
+      'subjectTemplateName': subjectTemplateName,
+      'bodyTemplateName': bodyTemplateName,
     };
   }
 
@@ -232,6 +244,8 @@ class ScheduledEmail {
       lastUpdateEpoch: map['lastUpdateEpoch'],
       nextSendAt: map['nextSendAt'] != null ? DateTime.tryParse(map['nextSendAt'].toString())?.toLocal() : null,
       completedAt: map['completedAt'] != null ? DateTime.tryParse(map['completedAt'].toString())?.toLocal() : null,
+      subjectTemplateName: map['subjectTemplateName']?.toString(),
+      bodyTemplateName: map['bodyTemplateName']?.toString(),
     );
   }
 

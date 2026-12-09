@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -157,30 +158,56 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       final campaigns = results[2] as List<ScheduledEmail>;
       final savedHistory = results[3] as Map<String, Map<String, int>>;
 
-      // Sum all emails sent across all campaigns & resends (including duplicates).
-      final perSenderCampaignSent = <String, int>{};
-      int campaignSentTotal = 0;
-      for (final c in campaigns) {
-        final key = c.senderEmail.trim().toLowerCase();
-        if (key.isNotEmpty) {
-          perSenderCampaignSent[key] = (perSenderCampaignSent[key] ?? 0) + c.sentCount;
-        }
-        campaignSentTotal += c.sentCount;
-      }
-      int historySentTotal = 0;
-      final perSenderHistory = <String, int>{};
-      for (final dayMap in savedHistory.values) {
-        for (final entry in dayMap.entries) {
-          historySentTotal += entry.value;
-          perSenderHistory[entry.key] = (perSenderHistory[entry.key] ?? 0) + entry.value;
-        }
-      }
+      // Track actual sent emails on this device starting from 0 (never counting scheduled/reserved slots).
       final prefs = await SharedPreferences.getInstance();
-      final prevDeviceTotal = prefs.getInt('total_device_emails_sent') ?? 0;
-      final deviceTotal = math.max(prevDeviceTotal, math.max(campaignSentTotal, historySentTotal));
-      if (deviceTotal > prevDeviceTotal) {
-        await prefs.setInt('total_device_emails_sent', deviceTotal);
+      final isV2 = prefs.getBool('device_sent_tracker_v2') ?? false;
+      final observedRaw = prefs.getString('sent_counts_by_campaign_v2');
+      final senderTotalsRaw = prefs.getString('device_sender_totals_v2');
+      final observedByCampaign = <String, int>{};
+      final senderTotals = <String, int>{};
+      if (isV2) {
+        if (observedRaw != null && observedRaw.isNotEmpty) {
+          (jsonDecode(observedRaw) as Map<String, dynamic>).forEach((k, v) {
+            observedByCampaign[k] = (v as num).toInt();
+          });
+        }
+        if (senderTotalsRaw != null && senderTotalsRaw.isNotEmpty) {
+          (jsonDecode(senderTotalsRaw) as Map<String, dynamic>).forEach((k, v) {
+            senderTotals[k] = (v as num).toInt();
+          });
+        }
       }
+
+      int deviceTotal = isV2 ? (prefs.getInt('device_total_sent_v2') ?? 0) : 0;
+      for (final c in campaigns) {
+        if (c.sentCount <= 0) continue;
+        final prev = observedByCampaign[c.id] ?? 0;
+        if (c.sentCount > prev) {
+          final delta = c.sentCount - prev;
+          deviceTotal += delta;
+          final sKey = c.senderEmail.trim().toLowerCase();
+          if (sKey.isNotEmpty) {
+            senderTotals[sKey] = (senderTotals[sKey] ?? 0) + delta;
+          }
+          observedByCampaign[c.id] = c.sentCount;
+        }
+      }
+      // On initial v2 seed, ensure live today sent counts are reflected if no campaign delta ran yet.
+      if (!isV2) {
+        for (final e in live.entries) {
+          final key = e.key.trim().toLowerCase();
+          if (key.isEmpty || e.value <= 0) continue;
+          final current = senderTotals[key] ?? 0;
+          if (e.value > current) {
+            deviceTotal += (e.value - current);
+            senderTotals[key] = e.value;
+          }
+        }
+      }
+      await prefs.setBool('device_sent_tracker_v2', true);
+      await prefs.setInt('device_total_sent_v2', deviceTotal);
+      await prefs.setString('sent_counts_by_campaign_v2', jsonEncode(observedByCampaign));
+      await prefs.setString('device_sender_totals_v2', jsonEncode(senderTotals));
 
       final merged = <String, int>{};
       for (final s in savedSenders) {
@@ -214,12 +241,8 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       }
 
       if (mounted) {
-        final senderTotals = <String, int>{};
         for (final k in merged.keys) {
-          senderTotals[k] = math.max(perSenderHistory[k] ?? 0, perSenderCampaignSent[k] ?? 0);
-        }
-        for (final e in perSenderCampaignSent.entries) {
-          senderTotals[e.key] = math.max(senderTotals[e.key] ?? 0, e.value);
+          senderTotals.putIfAbsent(k, () => 0);
         }
         setState(() {
           _todayLimits = merged;
@@ -741,48 +764,6 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                     _openDateDropdown = _openDateDropdown == 'Future' ? null : 'Future';
                                   }),
                                 ),
-                                const SizedBox(width: 6),
-                                ActionChip(
-                                  avatar: Icon(
-                                    Icons.calendar_month_rounded,
-                                    size: 14,
-                                    color: _dateSearchCtrl.text.isNotEmpty ? Colors.white : accent,
-                                  ),
-                                  label: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        _dateSearchCtrl.text.isNotEmpty
-                                            ? 'Calendar: ${_dateSearchCtrl.text}'
-                                            : 'Calendar',
-                                        style: TextStyle(
-                                          fontFamily: 'Inter',
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: _dateSearchCtrl.text.isNotEmpty
-                                              ? Colors.white
-                                              : AppTheme.textPrimary(context),
-                                        ),
-                                      ),
-                                      if (_dateSearchCtrl.text.isNotEmpty) ...[
-                                        const SizedBox(width: 4),
-                                        GestureDetector(
-                                          onTap: () => _dateSearchCtrl.clear(),
-                                          child: const Icon(Icons.close_rounded, size: 13, color: Colors.white),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  backgroundColor: _dateSearchCtrl.text.isNotEmpty
-                                      ? accent
-                                      : AppTheme.cardBg(context),
-                                  side: BorderSide(
-                                    color: _dateSearchCtrl.text.isNotEmpty
-                                        ? accent
-                                        : AppTheme.border(context),
-                                  ),
-                                  onPressed: _openDateCalendar,
-                                ),
                               ],
                             ),
                           ),
@@ -833,20 +814,71 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   }),
                           ),
                           const SizedBox(height: 6),
-                          TextField(
-                            controller: _searchCtrl,
-                            decoration: InputDecoration(
-                              hintText: 'Search sender email...',
-                              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              suffixIcon: _searchCtrl.text.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(Icons.clear_rounded, size: 16),
-                                      onPressed: () => _searchCtrl.clear(),
-                                    )
-                                  : null,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _searchCtrl,
+                                  decoration: InputDecoration(
+                                    hintText: 'Search sender email...',
+                                    prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    suffixIcon: _searchCtrl.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(Icons.clear_rounded, size: 16),
+                                            onPressed: () => _searchCtrl.clear(),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: _openDateCalendar,
+                                child: Container(
+                                  height: 40,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  decoration: BoxDecoration(
+                                    color: _dateSearchCtrl.text.isNotEmpty ? accent : AppTheme.cardBg(context),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _dateSearchCtrl.text.isNotEmpty ? accent : AppTheme.border(context),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.calendar_month_rounded,
+                                        size: 16,
+                                        color: _dateSearchCtrl.text.isNotEmpty ? Colors.white : accent,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        _dateSearchCtrl.text.isNotEmpty ? _dateSearchCtrl.text : 'Calendar',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: _dateSearchCtrl.text.isNotEmpty
+                                              ? Colors.white
+                                              : AppTheme.textPrimary(context),
+                                        ),
+                                      ),
+                                      if (_dateSearchCtrl.text.isNotEmpty) ...[
+                                        const SizedBox(width: 5),
+                                        GestureDetector(
+                                          onTap: () => _dateSearchCtrl.clear(),
+                                          child: const Icon(Icons.close_rounded, size: 14, color: Colors.white),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

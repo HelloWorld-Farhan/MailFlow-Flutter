@@ -1,9 +1,9 @@
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:math' show min;
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:video_player/video_player.dart';
 import '../theme/app_theme.dart';
 
@@ -310,6 +310,46 @@ Future<T?> showBlurredBottomSheet<T>({
   );
 }
 
+/// Caches pre-initialized loader video controllers so dialogs render frame 0 without a spinner.
+class VideoPreloader {
+  static final Map<String, VideoPlayerController> _cache = {};
+  static final Map<String, Future<VideoPlayerController?>> _pending = {};
+
+  static VideoPlayerController? peek(String assetPath) {
+    final c = _cache[assetPath];
+    return (c != null && c.value.isInitialized) ? c : null;
+  }
+
+  static Future<VideoPlayerController?> obtain(String assetPath) {
+    final existing = peek(assetPath);
+    if (existing != null) return Future.value(existing);
+    return _pending.putIfAbsent(assetPath, () async {
+      if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+        return null;
+      }
+      try {
+        final ctrl = VideoPlayerController.asset(
+          assetPath,
+          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+        );
+        await ctrl.initialize();
+        await ctrl.setLooping(true);
+        await ctrl.setVolume(0.0);
+        _cache[assetPath] = ctrl;
+        return ctrl;
+      } catch (_) {
+        _pending.remove(assetPath);
+        return null;
+      }
+    });
+  }
+
+  static void warmAll() {
+    unawaited(obtain('assets/scheduling_loader.mp4'));
+    unawaited(obtain('assets/feedback_loader.mp4'));
+  }
+}
+
 /// Blurred modal dialog showing a looping local asset video while an async task runs.
 class VideoProgressDialog extends StatefulWidget {
   final String assetPath;
@@ -364,7 +404,22 @@ class _VideoProgressDialogState extends State<VideoProgressDialog> {
   @override
   void initState() {
     super.initState();
-    _initVideo();
+    final pre = (widget.preloadedController?.value.isInitialized == true)
+        ? widget.preloadedController
+        : VideoPreloader.peek(widget.assetPath);
+    if (pre != null && pre.value.isInitialized) {
+      _controller = pre;
+      _ownsController = false;
+      _videoReady = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _controller == null) return;
+        _controller!.seekTo(Duration.zero).then((_) {
+          if (mounted) _controller?.play();
+        });
+      });
+    } else {
+      _initVideo();
+    }
     _runTask();
   }
 
@@ -372,21 +427,19 @@ class _VideoProgressDialogState extends State<VideoProgressDialog> {
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) return;
     try {
       final pre = widget.preloadedController;
-      VideoPlayerController ctrl;
+      VideoPlayerController? ctrl;
       if (pre != null) {
         ctrl = pre;
         _ownsController = false;
+        if (!ctrl.value.isInitialized) {
+          await ctrl.initialize();
+        }
       } else {
-        ctrl = VideoPlayerController.asset(
-          widget.assetPath,
-          videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-        );
-        _ownsController = true;
+        ctrl = await VideoPreloader.obtain(widget.assetPath);
+        _ownsController = false;
       }
+      if (ctrl == null) return;
       _controller = ctrl;
-      if (!ctrl.value.isInitialized) {
-        await ctrl.initialize();
-      }
       await ctrl.setLooping(true);
       await ctrl.setVolume(0.0);
       if (ctrl.value.position > Duration.zero) {
@@ -394,12 +447,10 @@ class _VideoProgressDialogState extends State<VideoProgressDialog> {
       }
       if (!mounted) return;
       setState(() => _videoReady = true);
-      // Start playback after VideoPlayer mounts its texture surface so Android never stalls on frame 0.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _controller == null) return;
         _controller!.play();
       });
-      await ctrl.play();
     } catch (_) {}
   }
 
@@ -461,11 +512,15 @@ class _VideoProgressDialogState extends State<VideoProgressDialog> {
                             fit: BoxFit.cover,
                             clipBehavior: Clip.hardEdge,
                             child: SizedBox(
-                              width: _controller!.value.size.width,
-                              height: _controller!.value.size.height,
+                              width: _controller!.value.size.width > 0
+                                  ? _controller!.value.size.width
+                                  : 320,
+                              height: _controller!.value.size.height > 0
+                                  ? _controller!.value.size.height
+                                  : 180,
                               child: VideoPlayer(_controller!),
                             ),
-                          ).animate().fade(duration: 180.ms)
+                          )
                         : Center(
                             child: CircularProgressIndicator(color: accent, strokeWidth: 2.5),
                           ),
