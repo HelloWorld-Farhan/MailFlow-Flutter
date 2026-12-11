@@ -3091,7 +3091,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
   late List<GlobalKey> _chipKeys;
   bool _canScrollLeft = false;
   bool _canScrollRight = false;
-  Timer? _snapBackTimer;
+  bool _userScrolled = false;
 
   double _targetOffset() {
     if (!_ctrl.hasClients) return 0;
@@ -3125,13 +3125,6 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     _updateScrollIndicators();
   }
 
-  void _scheduleSnapBack() {
-    _snapBackTimer?.cancel();
-    _snapBackTimer = Timer(const Duration(milliseconds: 2500), () {
-      _centerOngoingChip(animate: true);
-    });
-  }
-
   void _updateScrollIndicators() {
     if (!_ctrl.hasClients || !mounted) return;
     final pos = _ctrl.position;
@@ -3147,6 +3140,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
 
   void _nudgeScroll(double delta) {
     if (!_ctrl.hasClients) return;
+    _userScrolled = true;
     final target = (_ctrl.offset + delta).clamp(0.0, _ctrl.position.maxScrollExtent);
     _ctrl.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
   }
@@ -3157,7 +3151,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     _chipKeys = List.generate(widget.days.length, (_) => GlobalKey());
     _ctrl = ScrollController();
     _ctrl.addListener(_updateScrollIndicators);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerOngoingChip(animate: false));
   }
 
   @override
@@ -3166,12 +3160,17 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     if (oldWidget.days.length != widget.days.length) {
       _chipKeys = List.generate(widget.days.length, (_) => GlobalKey());
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
+    if (!_userScrolled &&
+        (oldWidget.ongoingDayNum != widget.ongoingDayNum ||
+            oldWidget.days.length != widget.days.length)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _centerOngoingChip(animate: true));
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
+    }
   }
 
   @override
   void dispose() {
-    _snapBackTimer?.cancel();
     _ctrl.removeListener(_updateScrollIndicators);
     _ctrl.dispose();
     super.dispose();
@@ -3196,9 +3195,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
             child: NotificationListener<ScrollNotification>(
               onNotification: (n) {
                 if (n is ScrollStartNotification && n.dragDetails != null) {
-                  _snapBackTimer?.cancel();
-                } else if (n is ScrollEndNotification) {
-                  _scheduleSnapBack();
+                  _userScrolled = true;
                 }
                 return false;
               },
@@ -4040,15 +4037,10 @@ class _DetailsDialogState extends State<_DetailsDialog> {
   }
 
   Widget _fileInfoRow(String rawName) {
-    final files = rawName
-        .split(',')
-        .map((p) => p.split(RegExp(r'[\\/]')).last.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
+    final files = parseAttachedFileNames(rawName);
     final displayText = files.isEmpty ? rawName.trim() : files.join(', ');
     final first = files.isNotEmpty ? files.first : displayText;
     final ext = first.contains('.') ? first.split('.').last.toUpperCase() : 'FILE';
-    final hasOverflowHint = files.length > 1 || displayText.length > 22;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
@@ -4061,25 +4053,55 @@ class _DetailsDialogState extends State<_DetailsDialog> {
             child: Text('File', style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context))),
           ),
           const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: AppTheme.primaryBlue.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(6),
+          if (files.length > 1)
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => showAttachedFilesDialog(context, rawName),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.28)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.folder_copy_rounded, size: 14, color: AppTheme.primaryBlue),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${files.length} Files • View All',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryBlue,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.chevron_right_rounded, size: 16, color: AppTheme.primaryBlue),
+                  ],
+                ),
+              ),
+            )
+          else ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                ext,
+                style: const TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w800, color: AppTheme.primaryBlue),
+              ),
             ),
-            child: Text(
-              files.length > 1 ? '$ext (${files.length})' : ext,
-              style: const TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w800, color: AppTheme.primaryBlue),
-            ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
+            const SizedBox(width: 6),
+            Expanded(
               child: Text(
                 displayText,
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 13.5,
@@ -4088,10 +4110,6 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                 ),
               ),
             ),
-          ),
-          if (hasOverflowHint) ...[
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right_rounded, size: 16, color: AppTheme.primaryBlue.withValues(alpha: 0.75)),
           ],
         ],
       ),

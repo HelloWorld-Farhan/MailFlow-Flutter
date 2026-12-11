@@ -140,11 +140,65 @@ Future<bool?> showMultiDayPlanDialog(
                             _metaChip(ctx, Icons.alternate_email_rounded, email.senderEmail),
                             _metaChip(ctx, Icons.timer_outlined, '${email.delayMinutes}m gap'),
                             if (email.pdfName != null && email.pdfName!.isNotEmpty)
-                              _metaChip(
-                                ctx,
-                                Icons.picture_as_pdf_rounded,
-                                email.pdfName!.split(RegExp(r'[\\/]')).last,
-                              ),
+                              Builder(builder: (_) {
+                                final files = parseAttachedFileNames(email.pdfName!);
+                                if (files.length > 1) {
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () => showAttachedFilesDialog(ctx, email.pdfName!),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: accent.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: accent.withValues(alpha: 0.28)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.folder_copy_rounded, size: 13, color: accent),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            '${files.length} Files • View All',
+                                            style: TextStyle(
+                                              fontFamily: 'Inter',
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: accent,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          Icon(Icons.chevron_right_rounded, size: 14, color: accent),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }
+                                final singleName = files.isNotEmpty ? files.first : email.pdfName!;
+                                return ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 220),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.insert_drive_file_rounded, size: 13, color: AppTheme.textSecondary(ctx)),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          singleName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: AppTheme.textSecondary(ctx),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
                           ],
                         ),
                       ),

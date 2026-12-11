@@ -80,8 +80,16 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     if (BackendService.cachedDailyLimits != null) {
       final todayKey = DateHelpers.todayDmy();
       final memLimits = Map<String, int>.from(BackendService.cachedDailyLimits!);
+      final seededHistory = <String, Map<String, int>>{todayKey: memLimits};
+      final memCampaigns = BackendService.cachedCampaigns ?? const <ScheduledEmail>[];
+      final upcoming = BackendService.computeUpcomingReservedByDate(memCampaigns);
+      for (final entry in upcoming.entries) {
+        if (entry.key == todayKey) continue;
+        final futureMap = Map<String, int>.from(entry.value)..removeWhere((_, v) => v <= 0);
+        if (futureMap.isNotEmpty) seededHistory[entry.key] = futureMap;
+      }
       _todayLimits = memLimits;
-      _history = {todayKey: memLimits};
+      _history = seededHistory;
       _isLoading = false;
     }
     try {
@@ -112,12 +120,32 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       await BackendService.warmCacheFromDisk();
       final savedHistory = await StorageService.getDailyLimitsHistory();
       final todayKey = DateHelpers.todayDmy();
+      final upcoming = BackendService.computeUpcomingReservedByDate(
+        BackendService.cachedCampaigns ?? const <ScheduledEmail>[],
+      );
+      for (final entry in upcoming.entries) {
+        if (entry.key == todayKey) continue;
+        final futureMap = Map<String, int>.from(entry.value)..removeWhere((_, v) => v <= 0);
+        if (futureMap.isNotEmpty) savedHistory[entry.key] = futureMap;
+      }
       if (mounted) {
         final cachedLimits = BackendService.cachedDailyLimits ?? savedHistory[todayKey] ?? <String, int>{};
         setState(() {
           _todayLimits = Map<String, int>.from(cachedLimits);
           _history = savedHistory.isNotEmpty ? savedHistory : {todayKey: _todayLimits};
           _isLoading = false;
+        });
+      }
+    } else {
+      final diskHistory = await StorageService.getDailyLimitsHistory();
+      final todayKey = DateHelpers.todayDmy();
+      if (mounted && diskHistory.isNotEmpty) {
+        setState(() {
+          for (final entry in diskHistory.entries) {
+            if (entry.key == todayKey) continue;
+            final prevMap = Map<String, int>.from(entry.value)..removeWhere((_, v) => v <= 0);
+            if (prevMap.isNotEmpty) _history.putIfAbsent(entry.key, () => prevMap);
+          }
         });
       }
     }
@@ -246,16 +274,22 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       final upcomingReserved = BackendService.computeUpcomingReservedByDate(campaigns);
       final todayKey = DateHelpers.todayDmy();
 
-      // Today tab shows ONLY actual emails sent today (0 when none sent); Future tab shows upcoming reserved.
-      savedHistory[todayKey] = Map<String, int>.from(merged);
+      // Today tab shows ONLY actual emails sent today (0 when none sent); Future/Previous show ONLY active accounts for those dates.
+      final cleanHistory = <String, Map<String, int>>{};
+      for (final entry in savedHistory.entries) {
+        if (entry.key == todayKey) continue;
+        final filteredDay = Map<String, int>.from(entry.value)..removeWhere((_, v) => v <= 0);
+        if (filteredDay.isNotEmpty) cleanHistory[entry.key] = filteredDay;
+      }
+      cleanHistory[todayKey] = Map<String, int>.from(merged);
       for (final entry in upcomingReserved.entries) {
         if (entry.key == todayKey) continue;
-        final dayMap = <String, int>{for (final k in merged.keys) k: 0};
-        for (final se in entry.value.entries) {
-          dayMap[se.key] = se.value;
-        }
-        savedHistory[entry.key] = dayMap;
+        final dayMap = Map<String, int>.from(entry.value)..removeWhere((_, v) => v <= 0);
+        if (dayMap.isNotEmpty) cleanHistory[entry.key] = dayMap;
       }
+      savedHistory
+        ..clear()
+        ..addAll(cleanHistory);
 
       if (mounted) {
         for (final k in merged.keys) {

@@ -689,7 +689,6 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
     final firstOfMonth = DateTime(_displayedMonth.year, _displayedMonth.month, 1);
     final leadingEmpty = (firstOfMonth.weekday - 1) % 7;
     final daysInMonth = DateTime(_displayedMonth.year, _displayedMonth.month + 1, 0).day;
-    final totalCells = ((leadingEmpty + daysInMonth + 6) ~/ 7) * 7;
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -885,27 +884,47 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                 }),
               ),
               const SizedBox(height: 8),
-              // Animated Calendar Grid
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 170),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: child,
-                ),
-                child: GridView.builder(
-                  key: ValueKey('grid-${_displayedMonth.year}-${_displayedMonth.month}'),
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: totalCells,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 7,
-                    mainAxisSpacing: 6,
-                    crossAxisSpacing: 4,
-                    childAspectRatio: 1.0,
-                  ),
-                  itemBuilder: (context, index) {
+              // Animated Calendar Grid (fixed 6-row height + horizontal/vertical swipe to change month)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragEnd: (details) {
+                  final vx = details.primaryVelocity ?? 0;
+                  if (vx < -180) {
+                    _changeMonth(1);
+                  } else if (vx > 180) {
+                    _changeMonth(-1);
+                  }
+                },
+                onVerticalDragEnd: (details) {
+                  final vy = details.primaryVelocity ?? 0;
+                  if (vy < -180) {
+                    _changeMonth(1);
+                  } else if (vy > 180) {
+                    _changeMonth(-1);
+                  }
+                },
+                child: SizedBox(
+                  height: 252,
+                  child: RepaintBoundary(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 170),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: child,
+                      ),
+                      child: GridView.builder(
+                        key: ValueKey('grid-${_displayedMonth.year}-${_displayedMonth.month}'),
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: 42,
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 7,
+                          mainAxisSpacing: 4,
+                          crossAxisSpacing: 4,
+                          childAspectRatio: 1.18,
+                        ),
+                        itemBuilder: (context, index) {
                     final dayNum = index - leadingEmpty + 1;
                     if (dayNum < 1 || dayNum > daysInMonth) {
                       return const SizedBox.shrink();
@@ -971,6 +990,9 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                     );
                   },
                 ),
+              ),
+              ),
+              ),
               ),
               const SizedBox(height: 16),
               // Actions
@@ -1064,4 +1086,151 @@ class _QuickDateChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Parses comma-separated file paths/names into clean basenames.
+List<String> parseAttachedFileNames(String rawName) {
+  return rawName
+      .split(',')
+      .map((p) => p.split(RegExp(r'[\\/]')).last.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+}
+
+/// Opens a fast blurred popup listing all attached files cleanly without overflow.
+Future<void> showAttachedFilesDialog(BuildContext context, String rawName) {
+  final files = parseAttachedFileNames(rawName);
+  final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+  return showBlurredDialog<void>(
+    context: context,
+    builder: (ctx) => Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      backgroundColor: AppTheme.cardBg(ctx),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: AppTheme.border(ctx)),
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 400,
+          maxHeight: MediaQuery.of(ctx).size.height * 0.65,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 10, 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.folder_copy_rounded, size: 19, color: accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Attached Files (${files.length})',
+                          style: TextStyle(
+                            fontFamily: 'Outfit',
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                            color: AppTheme.textPrimary(ctx),
+                          ),
+                        ),
+                        Text(
+                          'All files included in this schedule',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11.5,
+                            color: AppTheme.textSecondary(ctx),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx)),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: AppTheme.border(ctx)),
+            Flexible(
+              child: RepaintBoundary(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.all(14),
+                  itemCount: files.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, idx) {
+                    final name = files[idx];
+                    final ext = name.contains('.') ? name.split('.').last.toUpperCase() : 'FILE';
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceBg(ctx),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.border(ctx)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              ext,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: accent,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              name,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textPrimary(ctx),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '#${idx + 1}',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textSecondary(ctx),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
