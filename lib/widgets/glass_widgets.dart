@@ -570,12 +570,15 @@ class CalendarFilterResult {
   }
 }
 
-/// Opens a modern, theme-matched calendar popup over a blurred backdrop to pick or clear a filter date.
+/// Opens a modern, theme-matched calendar popup over a blurred backdrop to pick or clear a filter/schedule date.
 Future<CalendarFilterResult?> showModernCalendarDialog({
   required BuildContext context,
   DateTime? initialDate,
   Set<String> highlightedDmyDates = const {},
   String title = 'Filter by Date',
+  bool allowPastDates = true,
+  bool allowWeekend = true,
+  bool showClearButton = true,
 }) {
   return showBlurredDialog<CalendarFilterResult>(
     context: context,
@@ -583,6 +586,9 @@ Future<CalendarFilterResult?> showModernCalendarDialog({
       initialDate: initialDate,
       highlightedDmyDates: highlightedDmyDates,
       title: title,
+      allowPastDates: allowPastDates,
+      allowWeekend: allowWeekend,
+      showClearButton: showClearButton,
     ),
   );
 }
@@ -591,11 +597,17 @@ class _ModernCalendarDialog extends StatefulWidget {
   final DateTime? initialDate;
   final Set<String> highlightedDmyDates;
   final String title;
+  final bool allowPastDates;
+  final bool allowWeekend;
+  final bool showClearButton;
 
   const _ModernCalendarDialog({
     this.initialDate,
     required this.highlightedDmyDates,
     required this.title,
+    this.allowPastDates = true,
+    this.allowWeekend = true,
+    this.showClearButton = true,
   });
 
   @override
@@ -608,18 +620,40 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
     'July', 'August', 'September', 'October', 'November', 'December',
   ];
   static const List<String> _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static const List<String> _fullWeekdays = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+  ];
 
   late DateTime _displayedMonth;
   late DateTime _selectedDate;
   int _monthDirection = 1;
 
+  bool _isDateBlocked(DateTime d, DateTime today) {
+    if (!widget.allowPastDates && d.isBefore(today)) return true;
+    if (!widget.allowWeekend && (d.weekday == DateTime.saturday || d.weekday == DateTime.sunday)) {
+      return true;
+    }
+    return false;
+  }
+
+  DateTime _nearestAllowedDate(DateTime seed, DateTime today) {
+    var d = DateTime(seed.year, seed.month, seed.day);
+    if (!widget.allowPastDates && d.isBefore(today)) d = today;
+    for (int i = 0; i < 14; i++) {
+      if (!_isDateBlocked(d, today)) return d;
+      d = d.add(const Duration(days: 1));
+    }
+    return d;
+  }
+
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
-    final seed = widget.initialDate ?? DateTime(now.year, now.month, now.day);
-    _selectedDate = DateTime(seed.year, seed.month, seed.day);
-    _displayedMonth = DateTime(seed.year, seed.month);
+    final today = DateTime(now.year, now.month, now.day);
+    final seed = widget.initialDate ?? today;
+    _selectedDate = _nearestAllowedDate(seed, today);
+    _displayedMonth = DateTime(_selectedDate.year, _selectedDate.month);
   }
 
   String _toDmy(DateTime d) =>
@@ -701,7 +735,7 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Selected: ${_toDmy(_selectedDate)}',
+                          '${_toDmy(_selectedDate)} • ${_fullWeekdays[_selectedDate.weekday - 1]}',
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 11.5,
@@ -731,27 +765,44 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _QuickDateChip(
-                          label: 'Today',
-                          selected: _isSameDay(_selectedDate, today),
-                          accent: accent,
-                          onTap: () => _jumpToDate(today),
-                        ),
-                        const SizedBox(width: 8),
-                        _QuickDateChip(
-                          label: 'Yesterday',
-                          selected: _isSameDay(_selectedDate, yesterday),
-                          accent: accent,
-                          onTap: () => _jumpToDate(yesterday),
-                        ),
+                        if (!_isDateBlocked(today, today))
+                          _QuickDateChip(
+                            label: 'Today (${_weekdays[today.weekday - 1]})',
+                            selected: _isSameDay(_selectedDate, today),
+                            accent: accent,
+                            onTap: () => _jumpToDate(today),
+                          ),
+                        if (widget.allowPastDates) ...[
+                          const SizedBox(width: 8),
+                          _QuickDateChip(
+                            label: 'Yesterday',
+                            selected: _isSameDay(_selectedDate, yesterday),
+                            accent: accent,
+                            onTap: () => _jumpToDate(yesterday),
+                          ),
+                        ] else ...[
+                          if (!_isDateBlocked(today, today)) const SizedBox(width: 8),
+                          Builder(builder: (_) {
+                            final nextDay = _nearestAllowedDate(today.add(const Duration(days: 1)), today);
+                            return _QuickDateChip(
+                              label: _isSameDay(nextDay, today.add(const Duration(days: 1)))
+                                  ? 'Tomorrow (${_weekdays[nextDay.weekday - 1]})'
+                                  : _fullWeekdays[nextDay.weekday - 1],
+                              selected: _isSameDay(_selectedDate, nextDay),
+                              accent: accent,
+                              onTap: () => _jumpToDate(nextDay),
+                            );
+                          }),
+                        ],
                       ],
                     ),
-                    _QuickDateChip(
-                      label: 'All Dates',
-                      selected: false,
-                      accent: accent,
-                      onTap: () => Navigator.pop(context, const CalendarFilterResult(cleared: true)),
-                    ),
+                    if (widget.showClearButton)
+                      _QuickDateChip(
+                        label: 'All Dates',
+                        selected: false,
+                        accent: accent,
+                        onTap: () => Navigator.pop(context, const CalendarFilterResult(cleared: true)),
+                      ),
                   ],
                 ),
               ),
@@ -860,13 +911,14 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                       return const SizedBox.shrink();
                     }
                     final cellDate = DateTime(_displayedMonth.year, _displayedMonth.month, dayNum);
-                    final isSelected = _isSameDay(cellDate, _selectedDate);
+                    final isBlocked = _isDateBlocked(cellDate, today);
+                    final isSelected = !isBlocked && _isSameDay(cellDate, _selectedDate);
                     final isToday = _isSameDay(cellDate, today);
                     final hasData = widget.highlightedDmyDates.contains(_toDmy(cellDate));
 
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () => setState(() => _selectedDate = cellDate),
+                      onTap: isBlocked ? null : () => setState(() => _selectedDate = cellDate),
                       child: Container(
                         decoration: BoxDecoration(
                           gradient: isSelected
@@ -895,9 +947,12 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
                                 fontFamily: 'Inter',
                                 fontSize: 13,
                                 fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
+                                decoration: isBlocked ? TextDecoration.lineThrough : null,
                                 color: isSelected
                                     ? Colors.white
-                                    : AppTheme.textPrimary(context),
+                                    : (isBlocked
+                                        ? AppTheme.textSecondary(context).withValues(alpha: 0.35)
+                                        : AppTheme.textPrimary(context)),
                               ),
                             ),
                             if (hasData)
@@ -921,17 +976,18 @@ class _ModernCalendarDialogState extends State<_ModernCalendarDialog> {
               // Actions
               Row(
                 children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, const CalendarFilterResult(cleared: true)),
-                    child: Text(
-                      'Clear',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textSecondary(context),
+                  if (widget.showClearButton)
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, const CalendarFilterResult(cleared: true)),
+                      child: Text(
+                        'Clear',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textSecondary(context),
+                        ),
                       ),
                     ),
-                  ),
                   const Spacer(),
                   TextButton(
                     onPressed: () => Navigator.pop(context),

@@ -1069,13 +1069,21 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
         .where((l) => l.isNotEmpty && !l.startsWith('#'))
         .toList();
     final features = <String>[];
+    final changes = <String>[];
     final improvements = <String>[];
     for (final raw in lines) {
       var clean = raw
           .replaceFirst(RegExp(r'^[-*•]\s*'), '')
           .replaceFirst(RegExp(r'^(feat|fix|perf|chore|refactor|ci|build|docs|style|test)(\([^)]*\))?:\s*', caseSensitive: false), '')
+          .replaceFirst(RegExp(r'^release:\s*v?\d+\.\d+\.\d+(\+\d+)?\s*', caseSensitive: false), '')
+          .replaceAll(RegExp(r'\b[a-f0-9]{7,40}\b'), '')
+          .replaceAll(RegExp(r'https?://github\.com/[^\s)]+', caseSensitive: false), '')
           .trim();
-      if (clean.isEmpty || RegExp(r'^release\s+v?\d+\.\d+', caseSensitive: false).hasMatch(clean)) continue;
+      if (clean.isEmpty ||
+          RegExp(r'^v?\d+\.\d+(\.\d+)?(\+\d+)?$', caseSensitive: false).hasMatch(clean) ||
+          RegExp(r'^release\s+v?\d+\.\d+', caseSensitive: false).hasMatch(clean)) {
+        continue;
+      }
       clean = clean[0].toUpperCase() + clean.substring(1);
       final low = raw.toLowerCase();
       if (low.startsWith('fix') ||
@@ -1083,16 +1091,21 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
           low.contains('improv') ||
           low.contains('optim') ||
           low.contains('smooth') ||
-          low.contains('polish') ||
-          low.contains('clean') ||
-          low.contains('ci:') ||
+          low.contains('120hz') ||
+          low.contains('refresh') ||
           low.contains('stabil')) {
         improvements.add(clean);
+      } else if (low.contains('chang') ||
+          low.contains('updat') ||
+          low.contains('renam') ||
+          low.contains('replac') ||
+          low.contains('remov')) {
+        changes.add(clean);
       } else {
         features.add(clean);
       }
     }
-    if (features.isEmpty && improvements.isEmpty) {
+    if (features.isEmpty && changes.isEmpty && improvements.isEmpty) {
       return RepaintBoundary(
         child: HtmlWidget(
           UpdateDialog.formatReleaseNotesHtml(r.body),
@@ -1155,7 +1168,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (features.isNotEmpty) group('New Features', Icons.auto_awesome_rounded, accent, features),
-        if (features.isNotEmpty && improvements.isNotEmpty) const SizedBox(height: 8),
+        if (features.isNotEmpty && (changes.isNotEmpty || improvements.isNotEmpty)) const SizedBox(height: 8),
+        if (changes.isNotEmpty) group('Changes', Icons.sync_alt_rounded, AppTheme.accentBlue, changes),
+        if (changes.isNotEmpty && improvements.isNotEmpty) const SizedBox(height: 8),
         if (improvements.isNotEmpty) group('Improvements', Icons.build_circle_outlined, AppTheme.successGreen, improvements),
       ],
     );

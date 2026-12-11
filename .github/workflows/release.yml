@@ -261,20 +261,13 @@ jobs:
           CURRENT_TAG="${{ github.ref_name }}"
           PREV_TAG=$(git tag --sort=-v:refname | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)
           {
-            echo "## What's Changed in MailFlow $CURRENT_TAG"
+            echo "## What's New in MailFlow $CURRENT_TAG"
             echo ""
-            COMMITS=""
-            if [ -n "$PREV_TAG" ]; then
-              COMMITS=$(git log "${PREV_TAG}..${CURRENT_TAG}" --no-merges --pretty=format:"- %s" | head -n 25 || true)
-            fi
-            LINE_COUNT=$(printf '%s\n' "$COMMITS" | grep -c '^-' || true)
-            if [ "$LINE_COUNT" -le 2 ]; then
-              COMMITS=$(git log "$CURRENT_TAG" -n 8 --no-merges --pretty=format:"- %s" || true)
-            fi
+            COMMITS=$(git log "$CURRENT_TAG" -n 1 --no-merges --pretty=format:"%s" | sed -E 's/^release:[[:space:]]*v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]+)?[[:space:]]*//I')
             if [ -n "$COMMITS" ]; then
-              echo "$COMMITS"
+              echo "- $COMMITS"
             else
-              echo "- Maintenance release and stability improvements"
+              echo "- Performance improvements, stability enhancements, and bug fixes."
             fi
           } > release_notes.md
           cat release_notes.md

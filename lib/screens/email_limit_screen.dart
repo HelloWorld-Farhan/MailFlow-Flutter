@@ -80,11 +80,6 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     if (BackendService.cachedDailyLimits != null) {
       final todayKey = DateHelpers.todayDmy();
       final memLimits = Map<String, int>.from(BackendService.cachedDailyLimits!);
-      final memCampaigns = BackendService.cachedCampaigns ?? const <ScheduledEmail>[];
-      final upcoming = BackendService.computeUpcomingReservedByDate(memCampaigns);
-      for (final e in (upcoming[todayKey] ?? const <String, int>{}).entries) {
-        memLimits[e.key] = (memLimits[e.key] ?? 0) + e.value;
-      }
       _todayLimits = memLimits;
       _history = {todayKey: memLimits};
       _isLoading = false;
@@ -250,12 +245,9 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
       final upcomingReserved = BackendService.computeUpcomingReservedByDate(campaigns);
       final todayKey = DateHelpers.todayDmy();
-      final todayReserved = upcomingReserved[todayKey] ?? const {};
-      for (final e in todayReserved.entries) {
-        merged[e.key] = (merged[e.key] ?? 0) + e.value;
-      }
 
-      savedHistory[todayKey] = merged;
+      // Today tab shows ONLY actual emails sent today (0 when none sent); Future tab shows upcoming reserved.
+      savedHistory[todayKey] = Map<String, int>.from(merged);
       for (final entry in upcomingReserved.entries) {
         if (entry.key == todayKey) continue;
         final dayMap = <String, int>{for (final k in merged.keys) k: 0};

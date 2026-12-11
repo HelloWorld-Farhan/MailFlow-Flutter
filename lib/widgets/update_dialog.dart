@@ -90,7 +90,8 @@ class UpdateDialog extends StatefulWidget {
       final lower = line.toLowerCase();
       if (lower.contains('full changelog') ||
           lower.contains('github.com') ||
-          lower.contains('helloworld-farhan')) {
+          lower.contains('helloworld-farhan') ||
+          RegExp(r'^v?\d+\.\d+(\.\d+)?(\+\d+)?$').hasMatch(line)) {
         continue;
       }
       if (line.startsWith('<') && line.endsWith('>')) {
@@ -115,8 +116,16 @@ class UpdateDialog extends StatefulWidget {
           out.write('<ul style="margin:4px 0;padding-left:18px;">');
           inList = true;
         }
-        final item = inlineFormat(line.substring(2));
-        if (item.isNotEmpty) out.write('<li style="margin-bottom:4px;">$item</li>');
+        final cleanBullet = line
+            .substring(2)
+            .replaceFirst(RegExp(r'^release:\s*v?\d+\.\d+\.\d+(\+\d+)?\s*', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'^(feat|fix|perf|chore|refactor|ci|build):\s*', caseSensitive: false), '')
+            .trim();
+        final item = inlineFormat(cleanBullet);
+        if (item.isNotEmpty) {
+          final capitalized = item[0].toUpperCase() + item.substring(1);
+          out.write('<li style="margin-bottom:4px;">$capitalized</li>');
+        }
         continue;
       }
       if (inList) {

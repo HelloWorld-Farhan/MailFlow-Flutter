@@ -110,7 +110,15 @@ class _DashboardScreenState extends State<DashboardScreen>
       _initVersionAndCheckUpdate();
     });
     _scheduleMidnightReset();
-    WidgetsBinding.instance.addPostFrameCallback((_) => VideoPreloader.warmAll());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      VideoPreloader.warmAll();
+      unawaited(StorageService.getTemplates());
+      if (mounted) {
+        precacheImage(const AssetImage('assets/icons/email_pending.gif'), context);
+        precacheImage(const AssetImage('assets/icons/email_ongoing.gif'), context);
+        precacheImage(const AssetImage('assets/icons/email_completed.gif'), context);
+      }
+    });
   }
 
   void _scheduleMidnightReset() {
@@ -1845,7 +1853,19 @@ class _EmailCard extends StatelessWidget {
         _ActionBtn(icon: Icons.pause_circle_rounded, label: 'Pause', color: AppTheme.warningAmber, onTap: onStop),
       if (canResume)
         _ActionBtn(icon: Icons.play_circle_rounded, label: 'Resume', color: AppTheme.successGreen, onTap: onResume),
-      _ActionBtn(icon: Icons.delete_rounded, label: 'Delete', color: AppTheme.errorRed, onTap: onDelete),
+      if (_isActive)
+        _ActionBtn(
+          icon: Icons.lock_outline_rounded,
+          label: 'Delete',
+          color: AppTheme.textLight,
+          onTap: () => AppTheme.showThemedSnackBar(
+            context,
+            'Pause this ongoing schedule first before deleting it.',
+            accentColor: AppTheme.warningAmber,
+          ),
+        )
+      else
+        _ActionBtn(icon: Icons.delete_rounded, label: 'Delete', color: AppTheme.errorRed, onTap: onDelete),
     ];
 
     return Padding(
@@ -2202,7 +2222,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
     );
     final q = query.trim().toLowerCase();
     if (q.isEmpty) {
-      return SelectableText(email, style: baseStyle);
+      return Text(email, style: baseStyle, maxLines: 1, overflow: TextOverflow.ellipsis);
     }
     final lower = email.toLowerCase();
     final spans = <TextSpan>[];
@@ -2226,7 +2246,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
       );
       start = idx + q.length;
     }
-    return SelectableText.rich(TextSpan(style: baseStyle, children: spans));
+    return Text.rich(TextSpan(style: baseStyle, children: spans), maxLines: 1, overflow: TextOverflow.ellipsis);
   }
 
   @override
@@ -2821,10 +2841,12 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                       );
                     }
                     final accent = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
-                    return ListView.separated(
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: matches.length,
-                      separatorBuilder: (_, __) => Divider(color: AppTheme.border(context), height: 1),
+                    return RepaintBoundary(
+                      child: ListView.separated(
+                        physics: const BouncingScrollPhysics(),
+                        cacheExtent: 600,
+                        itemCount: matches.length,
+                        separatorBuilder: (_, __) => Divider(color: AppTheme.border(context), height: 1),
                       itemBuilder: (_, i) {
                         final contact = matches[i];
                         final sources = contact.sources.toList()..sort();
@@ -2901,6 +2923,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                           ),
                         );
                       },
+                    ),
                     );
                   }
                   return dateEntries.isEmpty
@@ -3126,7 +3149,6 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     if (!_ctrl.hasClients) return;
     final target = (_ctrl.offset + delta).clamp(0.0, _ctrl.position.maxScrollExtent);
     _ctrl.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
-    _scheduleSnapBack();
   }
 
   @override
@@ -3135,7 +3157,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     _chipKeys = List.generate(widget.days.length, (_) => GlobalKey());
     _ctrl = ScrollController();
     _ctrl.addListener(_updateScrollIndicators);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _centerOngoingChip(animate: false));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
   }
 
   @override
@@ -3144,11 +3166,7 @@ class _MultiDayChipsStripState extends State<_MultiDayChipsStrip> {
     if (oldWidget.days.length != widget.days.length) {
       _chipKeys = List.generate(widget.days.length, (_) => GlobalKey());
     }
-    if (oldWidget.ongoingDayNum != widget.ongoingDayNum || oldWidget.days.length != widget.days.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _centerOngoingChip(animate: true));
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollIndicators());
   }
 
   @override
@@ -3491,7 +3509,41 @@ class _DetailsDialog extends StatefulWidget {
 }
 
 class _DetailsDialogState extends State<_DetailsDialog> {
-  String? _activePanel; // null = summary, 'body' = Body, 'recipients' = Recipients
+  String? _activePanel; // null = summary, 'details' | 'template' | 'recipients'
+  String? _resolvedSubjectTpl;
+  String? _resolvedBodyTpl;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveTemplateNames();
+  }
+
+  Future<void> _resolveTemplateNames() async {
+    final e = widget.email;
+    if ((e.subjectTemplateName != null && e.subjectTemplateName!.trim().isNotEmpty) &&
+        (e.bodyTemplateName != null && e.bodyTemplateName!.trim().isNotEmpty)) {
+      return;
+    }
+    try {
+      final all = await StorageService.getTemplates();
+      String? subMatch;
+      String? bodyMatch;
+      for (final t in all) {
+        if (t.type == 'Subject' && subMatch == null && t.content.trim() == e.subject.trim()) {
+          subMatch = t.name;
+        } else if (t.type == 'Body' && bodyMatch == null && t.content.trim() == e.body.trim()) {
+          bodyMatch = t.name;
+        }
+      }
+      if (mounted && (subMatch != null || bodyMatch != null)) {
+        setState(() {
+          _resolvedSubjectTpl = subMatch;
+          _resolvedBodyTpl = bodyMatch;
+        });
+      }
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3622,7 +3674,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                       child: Text(
                                         (email.subjectTemplateName != null && email.subjectTemplateName!.trim().isNotEmpty)
                                             ? email.subjectTemplateName!.trim()
-                                            : 'Custom Subject',
+                                            : (_resolvedSubjectTpl ?? 'Custom Subject'),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -3671,7 +3723,7 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                       child: Text(
                                         (email.bodyTemplateName != null && email.bodyTemplateName!.trim().isNotEmpty)
                                             ? email.bodyTemplateName!.trim()
-                                            : 'Custom Body',
+                                            : (_resolvedBodyTpl ?? 'Custom Body'),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
@@ -3988,8 +4040,15 @@ class _DetailsDialogState extends State<_DetailsDialog> {
   }
 
   Widget _fileInfoRow(String rawName) {
-    final fileName = rawName.split(RegExp(r'[\\/]')).last.trim();
-    final ext = fileName.contains('.') ? fileName.split('.').last.toUpperCase() : 'FILE';
+    final files = rawName
+        .split(',')
+        .map((p) => p.split(RegExp(r'[\\/]')).last.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final displayText = files.isEmpty ? rawName.trim() : files.join(', ');
+    final first = files.isNotEmpty ? files.first : displayText;
+    final ext = first.contains('.') ? first.split('.').last.toUpperCase() : 'FILE';
+    final hasOverflowHint = files.length > 1 || displayText.length > 22;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
@@ -4009,24 +4068,31 @@ class _DetailsDialogState extends State<_DetailsDialog> {
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
-              ext,
+              files.length > 1 ? '$ext (${files.length})' : ext,
               style: const TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w800, color: AppTheme.primaryBlue),
             ),
           ),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(
-              fileName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textPrimary(context),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Text(
+                displayText,
+                maxLines: 1,
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary(context),
+                ),
               ),
             ),
           ),
+          if (hasOverflowHint) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, size: 16, color: AppTheme.primaryBlue.withValues(alpha: 0.75)),
+          ],
         ],
       ),
     );
@@ -6738,9 +6804,28 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
               controller: controller,
               keyboardType: TextInputType.number,
               inputFormatters: [DateInputFormatter()],
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: 'DD/MM/YYYY',
-                prefixIcon: Icon(Icons.calendar_today_rounded, size: 18),
+                prefixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
+                suffixIcon: IconButton(
+                  tooltip: 'Open Calendar',
+                  icon: Icon(Icons.calendar_month_rounded, size: 18, color: accent),
+                  onPressed: () async {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    final res = await showModernCalendarDialog(
+                      context: context,
+                      initialDate: DateHelpers.parseDmy(trimmed),
+                      title: 'Select Schedule Date',
+                      allowPastDates: false,
+                      allowWeekend: allowWeekend,
+                      showClearButton: false,
+                    );
+                    if (res != null && res.date != null) {
+                      final dmy = res.formattedDmy;
+                      selectDate(dmy, isToday: dmy == todayStr);
+                    }
+                  },
+                ),
               ),
             ),
             const SizedBox(height: 6),

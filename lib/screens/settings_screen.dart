@@ -659,9 +659,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                           const SizedBox(height: 10),
                         ],
                         if (type == 'Body')
-                          SizedBox(
-                            height: 310,
-                            child: PageView(
+                          RepaintBoundary(
+                            child: SizedBox(
+                              height: 310,
+                              child: PageView(
                               controller: pageCtrl,
                               physics: const BouncingScrollPhysics(),
                               onPageChanged: (idx) => setModalState(() => activeTab = idx),
@@ -878,7 +879,8 @@ class _SettingsScreenState extends State<SettingsScreen>
                                   ),
                                 ],
                               ),
-                            )
+                            ),
+                          )
                         else
                           TextField(
                             key: const ValueKey('tpl_subject'),
