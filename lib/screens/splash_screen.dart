@@ -39,12 +39,13 @@ class _SplashScreenState extends State<SplashScreen>
 
   Future<void> _preloadAndNavigate() async {
     await Future.wait([
-      Future.delayed(const Duration(milliseconds: 1100)),
+      Future.delayed(const Duration(milliseconds: 650)),
       Future.wait([
         BackendService.warmCacheFromDisk(),
+        BackendService.verifyCloudConnection().catchError((_) => false),
         BackendService.fetchCampaigns().catchError((_) => <ScheduledEmail>[]),
         BackendService.fetchDailyLimits().catchError((_) => <String, int>{}),
-      ]).timeout(const Duration(milliseconds: 2400), onTimeout: () => <Object>[]),
+      ]).timeout(const Duration(milliseconds: 1400), onTimeout: () => <Object>[]),
     ]);
     if (mounted) {
       Navigator.of(context).pushReplacement(

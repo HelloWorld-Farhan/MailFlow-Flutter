@@ -260,16 +260,24 @@ jobs:
         run: |
           CURRENT_TAG="${{ github.ref_name }}"
           PREV_TAG=$(git tag --sort=-v:refname | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)
-          {
-            echo "## What's New in MailFlow $CURRENT_TAG"
-            echo ""
-            COMMITS=$(git log "$CURRENT_TAG" -n 1 --no-merges --pretty=format:"%s" | sed -E 's/^release:[[:space:]]*v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]+)?[[:space:]]*//I')
-            if [ -n "$COMMITS" ]; then
-              echo "- $COMMITS"
-            else
-              echo "- Performance improvements, stability enhancements, and bug fixes."
-            fi
-          } > release_notes.md
+          if [ -f "RELEASE_NOTES.md" ]; then
+            cp RELEASE_NOTES.md release_notes.md
+          else
+            {
+              echo "## What's New in MailFlow $CURRENT_TAG"
+              echo ""
+              echo "### New Features"
+              COMMITS=$(git log "$CURRENT_TAG" -n 1 --no-merges --pretty=format:"%s" | sed -E 's/^release:[[:space:]]*v?[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]+)?[[:space:]]*//I')
+              if [ -n "$COMMITS" ]; then
+                echo "- $COMMITS"
+              else
+                echo "- New enhancements and refinements."
+              fi
+              echo ""
+              echo "### Improvements"
+              echo "- Smoother high refresh rate animations and reliability improvements."
+            } > release_notes.md
+          fi
           cat release_notes.md
 
       - name: Download APK

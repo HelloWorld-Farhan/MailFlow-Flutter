@@ -189,11 +189,12 @@ class NotificationService {
   static Future<Map<String, String>> _loadPersistedEvents() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       final raw = prefs.getString(_lastEventsMapPref);
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw) as Map<String, dynamic>;
         for (final e in decoded.entries) {
-          _lastNotifiedEventById.putIfAbsent(e.key, () => e.value.toString());
+          _lastNotifiedEventById[e.key] = e.value.toString();
         }
       }
     } catch (_) {}

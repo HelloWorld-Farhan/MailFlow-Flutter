@@ -55,6 +55,9 @@ class ScheduledEmail {
   final String? subjectTemplateName;
   final String? bodyTemplateName;
 
+  /// Optional timestamp string recording when this schedule was resent.
+  final String? resentAt;
+
   ScheduledEmail({
     required this.id,
     required this.senderEmail,
@@ -86,6 +89,7 @@ class ScheduledEmail {
     this.completedAt,
     this.subjectTemplateName,
     this.bodyTemplateName,
+    this.resentAt,
   })  : recipientStatuses = recipientStatuses ?? {},
         recipientSendTimes = recipientSendTimes ?? {},
         scheduledSendTimes = scheduledSendTimes ?? {},
@@ -127,6 +131,7 @@ class ScheduledEmail {
     DateTime? completedAt,
     String? subjectTemplateName,
     String? bodyTemplateName,
+    String? resentAt,
   }) {
     return ScheduledEmail(
       id: id ?? this.id,
@@ -158,6 +163,7 @@ class ScheduledEmail {
       completedAt: completedAt ?? this.completedAt,
       subjectTemplateName: subjectTemplateName ?? this.subjectTemplateName,
       bodyTemplateName: bodyTemplateName ?? this.bodyTemplateName,
+      resentAt: resentAt ?? this.resentAt,
     );
   }
 
@@ -192,6 +198,7 @@ class ScheduledEmail {
       'completedAt': completedAt?.toIso8601String(),
       'subjectTemplateName': subjectTemplateName,
       'bodyTemplateName': bodyTemplateName,
+      'resentAt': resentAt,
     };
   }
 
@@ -246,6 +253,7 @@ class ScheduledEmail {
       completedAt: map['completedAt'] != null ? DateTime.tryParse(map['completedAt'].toString())?.toLocal() : null,
       subjectTemplateName: map['subjectTemplateName']?.toString(),
       bodyTemplateName: map['bodyTemplateName']?.toString(),
+      resentAt: map['resentAt']?.toString(),
     );
   }
 

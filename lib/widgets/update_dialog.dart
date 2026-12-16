@@ -154,12 +154,26 @@ class CategorizedReleaseNotes extends StatelessWidget {
     final lines = rawBody
         .split('\n')
         .map((l) => l.trim())
-        .where((l) => l.isNotEmpty && !l.startsWith('#'))
+        .where((l) => l.isNotEmpty)
         .toList();
     final features = <String>[];
     final changes = <String>[];
     final improvements = <String>[];
+    String? activeSection;
     for (final raw in lines) {
+      if (raw.startsWith('#')) {
+        final heading = raw.replaceFirst(RegExp(r'^#+\s*'), '').toLowerCase();
+        if (heading.contains('new feature') || heading.contains('feature')) {
+          activeSection = 'features';
+        } else if (heading.contains('change')) {
+          activeSection = 'changes';
+        } else if (heading.contains('improv') || heading.contains('fix')) {
+          activeSection = 'improvements';
+        } else {
+          activeSection = null;
+        }
+        continue;
+      }
       var clean = raw
           .replaceFirst(RegExp(r'^[-*•]\s*'), '')
           .replaceFirst(RegExp(r'^(feat|fix|perf|chore|refactor|ci|build|docs|style|test)(\([^)]*\))?:\s*', caseSensitive: false), '')
@@ -173,6 +187,18 @@ class CategorizedReleaseNotes extends StatelessWidget {
         continue;
       }
       clean = clean[0].toUpperCase() + clean.substring(1);
+      if (activeSection == 'features') {
+        features.add(clean);
+        continue;
+      }
+      if (activeSection == 'changes') {
+        changes.add(clean);
+        continue;
+      }
+      if (activeSection == 'improvements') {
+        improvements.add(clean);
+        continue;
+      }
       final low = raw.toLowerCase();
       if (low.startsWith('fix') ||
           low.contains('fix') ||

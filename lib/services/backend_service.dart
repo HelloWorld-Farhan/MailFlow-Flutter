@@ -145,7 +145,7 @@ class BackendService {
       final data = await _sendWorkerRequest(
         'GET',
         '/health',
-        timeout: const Duration(seconds: 12),
+        timeout: const Duration(seconds: 5),
         errorLabel: 'Health check failed',
       );
       lastCloudError = null;
@@ -171,9 +171,6 @@ class BackendService {
   /// Checks Worker health, measures round-trip latency (`slow` vs `connected` vs `offline`),
   /// and ensures Realtime socket is connected.
   static Future<bool> verifyCloudConnection() async {
-    if (cloudStatus.value == CloudStatus.offline) {
-      cloudStatus.value = CloudStatus.connecting;
-    }
     final sw = Stopwatch()..start();
     try {
       await checkHealth();
@@ -232,7 +229,8 @@ class BackendService {
       'scheduledTime': email.scheduledTime,
       if (email.isMerged ||
           (email.subjectTemplateName != null && email.subjectTemplateName!.isNotEmpty) ||
-          (email.bodyTemplateName != null && email.bodyTemplateName!.isNotEmpty))
+          (email.bodyTemplateName != null && email.bodyTemplateName!.isNotEmpty) ||
+          (email.resentAt != null && email.resentAt!.isNotEmpty))
         'mergeMeta': {
           if (email.isMerged) ...{
             'mergedSourceIds': email.mergedSourceIds,
@@ -243,6 +241,8 @@ class BackendService {
             'subjectTemplateName': email.subjectTemplateName,
           if (email.bodyTemplateName != null && email.bodyTemplateName!.isNotEmpty)
             'bodyTemplateName': email.bodyTemplateName,
+          if (email.resentAt != null && email.resentAt!.isNotEmpty)
+            'resentAt': email.resentAt,
         },
     };
 
@@ -307,8 +307,8 @@ class BackendService {
     _changesController.add(null);
   }
 
-  static Future<void> resumeCampaign(String id, {bool forceWeekend = false}) async {
-    await _sendWorkerRequest(
+  static Future<Map<String, dynamic>> resumeCampaign(String id, {bool forceWeekend = false}) async {
+    final data = await _sendWorkerRequest(
       'POST',
       '/campaigns/$id/resume',
       body: {
@@ -318,6 +318,7 @@ class BackendService {
       errorLabel: 'Resume failed',
     );
     _changesController.add(null);
+    return data;
   }
 
   static Future<void> deleteCampaign(String id) async {
@@ -714,6 +715,7 @@ class BackendService {
       isMerged: isMerged,
       subjectTemplateName: mergeMeta?['subjectTemplateName']?.toString(),
       bodyTemplateName: mergeMeta?['bodyTemplateName']?.toString(),
+      resentAt: mergeMeta?['resentAt']?.toString(),
       mergedSourceIds: mergeMeta?['mergedSourceIds'] != null
           ? List<String>.from(mergeMeta!['mergedSourceIds'] as List)
           : [],

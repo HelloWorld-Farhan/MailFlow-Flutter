@@ -128,6 +128,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _midnightResetTimer = Timer(midnight.difference(now), () {
       if (mounted) {
         setState(() => _totalDailySent = 0);
+        unawaited(BackendService.fetchDailyLimits().catchError((_) => <String, int>{}));
         _loadHistory();
         _scheduleMidnightReset();
       }
@@ -858,8 +859,29 @@ class _DashboardScreenState extends State<DashboardScreen>
       });
     }
     try {
-      await BackendService.resumeCampaign(email.id, forceWeekend: email.type == 'Single');
+      final res = await BackendService.resumeCampaign(email.id, forceWeekend: email.type == 'Single');
       await _loadHistory();
+      if (mounted) {
+        final immediate = res['startsImmediately'] == true;
+        final timeLabel = (res['startTimeLabel'] ?? email.scheduledTime).toString();
+        final dateLabel = (res['scheduledDate'] ?? email.scheduledDate).toString();
+        AppTheme.showThemedSnackBar(
+          context,
+          immediate
+              ? 'Resumed — starting now!'
+              : 'Resumed — starts at $timeLabel on $dateLabel',
+          icon: Icons.play_circle_filled_rounded,
+          accentColor: AppTheme.successGreen,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppTheme.showThemedSnackBar(
+          context,
+          e.toString().replaceFirst('Exception: ', ''),
+          accentColor: AppTheme.errorRed,
+        );
+      }
     } finally {
       if (mounted) setState(() => _busyCampaignIds.remove(email.id));
     }
@@ -1523,6 +1545,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 return _EmailCard(
                                   item: item,
                                   index: index,
+                                  isBusy: _busyCampaignIds.contains(item.id),
                                   nowNotifier: isDraftTab ? null : _nowNotifier,
                                   onTap: () => isDraftTab
                                       ? _openScheduleModal(existingEmail: item, isDraft: true)
@@ -1764,11 +1787,13 @@ class _EmptyState extends StatelessWidget {
 class _EmailCard extends StatelessWidget {
   final ScheduledEmail item;
   final int index;
+  final bool isBusy;
   final ValueNotifier<DateTime>? nowNotifier;
   final VoidCallback onTap, onEdit, onResend, onDelete, onStop, onResume;
   const _EmailCard({
     required this.item,
     required this.index,
+    this.isBusy = false,
     this.nowNotifier,
     required this.onTap,
     required this.onEdit,
@@ -1850,9 +1875,9 @@ class _EmailCard extends StatelessWidget {
       if (hasDaysPlan)
         _ActionBtn(icon: Icons.calendar_view_day_rounded, label: 'Plan', color: AppTheme.accentBlue, onTap: () => showMultiDayPlanDialog(context, email: item)),
       if (canPause)
-        _ActionBtn(icon: Icons.pause_circle_rounded, label: 'Pause', color: AppTheme.warningAmber, onTap: onStop),
+        _ActionBtn(icon: Icons.pause_circle_rounded, label: 'Pause', color: AppTheme.warningAmber, isLoading: isBusy, onTap: isBusy ? () {} : onStop),
       if (canResume)
-        _ActionBtn(icon: Icons.play_circle_rounded, label: 'Resume', color: AppTheme.successGreen, onTap: onResume),
+        _ActionBtn(icon: Icons.play_circle_rounded, label: 'Resume', color: AppTheme.successGreen, isLoading: isBusy, onTap: isBusy ? () {} : onResume),
       if (_isActive)
         _ActionBtn(
           icon: Icons.lock_outline_rounded,
@@ -2033,22 +2058,38 @@ class _EmailCard extends StatelessWidget {
                 if (nowNotifier != null)
                   _CountdownBanner(item: item, nowNotifier: nowNotifier!),
                 // Progress bar for active or multi-day PDF campaigns
-                if (_isSuccess && total > 1) ...[
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Icon(Icons.check_circle_rounded, size: 14, color: AppTheme.successGreen),
-                      const SizedBox(width: 5),
-                      Text(
-                        '$sent / $total completed',
-                        style: const TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.successGreen,
+                if (_isSuccess) ...[
+                  if (total > 1) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Icon(Icons.check_circle_rounded, size: 14, color: AppTheme.successGreen),
+                        const SizedBox(width: 5),
+                        Text(
+                          '$sent / $total completed',
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.successGreen,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    item.completedAt != null
+                        ? 'Start: ${item.scheduledDate} ${item.scheduledTime} • End: ${DateHelpers.formatDmy(item.completedAt!)} ${DateHelpers.formatTime(item.completedAt!)}'
+                        : 'Start: ${item.scheduledDate} ${item.scheduledTime}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: AppTheme.textSecondary(context),
+                    ),
                   ),
                 ] else if ((_isPdfCampaign || _isActive) && !_isSuccess && total > 0) ...[
                   const SizedBox(height: 12),
@@ -2107,8 +2148,9 @@ class _ActionBtn extends StatelessWidget {
   final IconData icon;
   final String? label;
   final Color color;
+  final bool isLoading;
   final VoidCallback onTap;
-  const _ActionBtn({required this.icon, this.label, required this.color, required this.onTap});
+  const _ActionBtn({required this.icon, this.label, required this.color, this.isLoading = false, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -2125,7 +2167,14 @@ class _ActionBtn extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, color: color, size: 15),
+                    if (isLoading)
+                      SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: color),
+                      )
+                    else
+                      Icon(icon, color: color, size: 15),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
@@ -3906,6 +3955,40 @@ class _DetailsDialogState extends State<_DetailsDialog> {
                                   ],
                                   if (email.type == 'Multiple' || email.type == 'PDF' || email.isMerged)
                                     _infoRow(Icons.timer_outlined, 'Delay', '${email.delayMinutes} min between emails'),
+                                  if (email.resentAt != null || (email.scheduleName?.contains('(Resend)') ?? false)) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      width: double.infinity,
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.primaryBlue.withValues(alpha: 0.06),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.22)),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Row(
+                                            children: [
+                                              Icon(Icons.replay_circle_filled_rounded, size: 15, color: AppTheme.primaryBlue),
+                                              SizedBox(width: 6),
+                                              Text(
+                                                'Resend Details',
+                                                style: TextStyle(fontFamily: 'Outfit', fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.primaryBlue),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          if (email.resentAt != null)
+                                            _infoRow(Icons.history_rounded, 'Resent On', email.resentAt!),
+                                          _infoRow(Icons.play_circle_outline_rounded, 'Start', '${email.scheduledDate} • ${email.scheduledTime}'),
+                                          if (email.completedAt != null)
+                                            _infoRow(Icons.check_circle_outline_rounded, 'End', '${DateHelpers.formatDmy(email.completedAt!)} • ${DateHelpers.formatTime(email.completedAt!, withSeconds: true)}'),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                   if (isRunningOrStarting) ...[
                                     _panelTrigger(
                                       icon: Icons.info_outline_rounded,
@@ -5517,7 +5600,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   _SectionHeader(title: '2  Sender Account', icon: Icons.account_circle_rounded),
                   const SizedBox(height: 10),
                   Autocomplete<String>(
-                    optionsBuilder: (v) => v.text.isEmpty
+                    optionsBuilder: (v) => (_isAuthenticated || v.text.isEmpty || _isValidEmail(v.text))
                         ? const Iterable<String>.empty()
                         : _suggestedSenders.where((s) => s.toLowerCase().contains(v.text.toLowerCase())),
                     onSelected: (s) => setState(() => _senderController.text = s),
@@ -5631,73 +5714,36 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     },
                   ),
 
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      child: _isAuthenticated
-                          ? Container(
-                              key: const ValueKey('authed'),
-                              width: double.infinity,
-                              height: 48,
-                              decoration: BoxDecoration(
-                                color: AppTheme.successGreen.withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: AppTheme.successGreen.withValues(alpha: 0.35),
-                                ),
-                              ),
-                              child: const Row(
+                  if (!_isAuthenticated) ...[
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: OutlinedButton(
+                        onPressed: _isAuthenticating ? null : () => _authenticateWithGoogle(_senderController.text),
+                        child: _isAuthenticating
+                            ? const Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(Icons.verified_rounded, size: 18, color: AppTheme.successGreen),
-                                  SizedBox(width: 8),
-                                  Text(
-                                    'Authenticated • Ready to send',
-                                    style: TextStyle(
-                                      fontFamily: 'Inter',
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppTheme.successGreen,
-                                    ),
+                                  SizedBox(
+                                    width: 18, height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
                                   ),
+                                  SizedBox(width: 10),
+                                  Text('Authenticating...'),
+                                ],
+                              )
+                            : const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.security_rounded, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Authenticate with Google'),
                                 ],
                               ),
-                            )
-                          : SizedBox(
-                              key: const ValueKey('unauthed'),
-                              width: double.infinity,
-                              height: 48,
-                              child: OutlinedButton(
-                                onPressed: _isAuthenticating ? null : () => _authenticateWithGoogle(_senderController.text),
-                                child: _isAuthenticating
-                                    ? const Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          SizedBox(
-                                            width: 18, height: 18,
-                                            child: CircularProgressIndicator(strokeWidth: 2),
-                                          ),
-                                          SizedBox(width: 10),
-                                          Text('Authenticating...'),
-                                        ],
-                                      )
-                                    : const Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          Icon(Icons.security_rounded, size: 18),
-                                          SizedBox(width: 8),
-                                          Text('Authenticate with Google'),
-                                        ],
-                                      ),
-                              ),
-                            ),
+                      ),
                     ),
-                  ),
+                  ],
                   _buildFieldMsg(_senderMsg, _isSenderErr),
                   if (_isAuthenticated && _isValidEmail(_senderController.text) && _dateController.text.length == 10) ...[
                     const SizedBox(height: 10),
@@ -6748,9 +6794,12 @@ class _DateFieldWithQuickButtons extends StatelessWidget {
         final weekdayStr = DateHelpers.weekdayName(trimmed);
         final now = DateTime.now();
         final todayStr = DateHelpers.todayDmy();
-        final bool canScheduleToday = (timeController == null || isAm == null || timeController!.text.trim().length < 4)
+        final hasCompleteTime = timeController != null &&
+            isAm != null &&
+            RegExp(r'^\d{1,2}:\d{2}$').hasMatch(timeController!.text.trim());
+        final bool canScheduleToday = !hasCompleteTime
             ? true
-            : DateHelpers.isFutureDmyTime(todayStr, timeController!.text, isAm!);
+            : DateHelpers.isFutureDmyTime(todayStr, timeController!.text.trim(), isAm!);
 
         final todayIsWeekend = DateHelpers.isWeekendDmy(todayStr);
         final todayAllowed = canScheduleToday && (allowWeekend || !todayIsWeekend);
@@ -7102,6 +7151,7 @@ class _ResendModalState extends State<_ResendModal> {
       // testing: weekend sending enabled until user asks to restore weekday-only
       forceWeekend: true,
       clearQueuedAfter: true,
+      resentAt: '${DateHelpers.todayDmy()} • ${DateHelpers.formatTime(DateTime.now())}',
     );
     
     setState(() => _isSubmitting = true);

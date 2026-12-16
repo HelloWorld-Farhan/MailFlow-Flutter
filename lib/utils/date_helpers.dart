@@ -87,8 +87,9 @@ class DateHelpers {
   }
 
   static bool isFutureDmyTime(String d, String t, bool am) {
-    if (parseDmy(d) == null || t.length != 5) return false;
-    return isFutureDateTime(d, '$t ${am ? "AM" : "PM"}');
+    final trimmedTime = t.trim();
+    if (parseDmy(d) == null || !RegExp(r'^\d{1,2}:\d{2}$').hasMatch(trimmedTime)) return false;
+    return isFutureDateTime(d, '$trimmedTime ${am ? "AM" : "PM"}');
   }
 
   /// Returns true when the DD/MM/YYYY date falls on Saturday or Sunday.
