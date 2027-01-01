@@ -1,15 +1,13 @@
-## What's New in MailFlow v5.0.2
+## What's New in MailFlow v5.0.3
 
 ### New Features
-- Main page filter bar supporting Single, Multiple, File, Resend, Multi-Day Plan, Calendar Date, and Time-of-Day filtering with real-time spinner feedback
-- Strict unique-name-first lock for new schedules with automatic Draft saving on close/minimize and automatic cleanup once scheduled
+- Blurred Filter popup button placed neatly beside `Drafts` with single-tap Type selection (`All`, `Single`, `Multiple`, `File`, `Resend`, `Multi-Day`), Calendar Date picker, Time dropdown (`Any Time`, `Morning`, `Afternoon`, `Evening`, `Night`), and Clear / Apply buttons
+- Smart auto-tab switching after applying a filter (`Ongoing` → `Completed` → `Drafts`) so matching results open automatically
 
 ### Changes
-- Dynamic Email Limits cap for both Total and All Days (`Total / Account Count`, e.g. `3000 / 4 = 750`) driving Safe, Warning, Full, and Unused thresholds automatically
-- Android notification channel flags now encode Sound & Vibration settings so toggles take effect immediately
-- Completely separated Single and Multiple recipient inputs; Multiple auto-splits on paste without stealing focus while typing manually
+- Filter counts in `Ongoing (N)`, `Completed (N)`, and `Drafts (N)` now reflect exact filtered results (including `0`) with a fixed-size in-bracket spinner and zero layout shift
+- Inline Clear button appears beside the Filter icon when a filter is active without resizing the tab bar
 
 ### Improvements
-- Zero-lag 120Hz popup open/close by removing per-frame full-screen blur fade compositing
-- Clean border-only drag proxy and unfocus-on-drag for Multiple & File recipient reordering
-- Automatic overdue dispatch trigger when reconnecting from offline to online
+- Tight border-only drag proxy pill for Multiple & File recipient reordering with zero white background gap or extra padding frame
+- Streamlined, zero-dead-code dashboard filtering for crisp 120Hz performance

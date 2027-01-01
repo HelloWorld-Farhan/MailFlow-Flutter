@@ -941,15 +941,306 @@ class _DashboardScreenState extends State<DashboardScreen>
     });
   }
 
-  void _applyDashboardFilter(VoidCallback mutate) {
+  void _applyDashboardFilter(VoidCallback mutate, {bool autoSelectTab = false}) {
     _filterSpinnerTimer?.cancel();
     setState(() {
       mutate();
       _isFiltering = true;
+      if (autoSelectTab) {
+        final hasFilter = _typeFilter != 'All' || _dateFilter != 'All Dates' || _timeFilter != 'Any Time';
+        if (hasFilter) {
+          final hasOngoing = _history.any((e) => e.status != 'Success' && !e.status.startsWith('Failed') && _matchesDashboardFilters(e));
+          final hasCompleted = _history.any((e) => (e.status == 'Success' || e.status.startsWith('Failed')) && _matchesDashboardFilters(e));
+          final hasDrafts = _drafts.any(_matchesDashboardFilters);
+          if (hasOngoing) {
+            _tabSlideDir = 0 >= _selectedTab ? 1 : -1;
+            _selectedTab = 0;
+          } else if (hasCompleted) {
+            _tabSlideDir = 1 >= _selectedTab ? 1 : -1;
+            _selectedTab = 1;
+          } else if (hasDrafts) {
+            _tabSlideDir = 2 >= _selectedTab ? 1 : -1;
+            _selectedTab = 2;
+          }
+        }
+      }
     });
-    _filterSpinnerTimer = Timer(const Duration(milliseconds: 140), () {
+    _filterSpinnerTimer = Timer(const Duration(milliseconds: 220), () {
       if (mounted) setState(() => _isFiltering = false);
     });
+  }
+
+  Future<void> _openDashboardFilterPopup() async {
+    String draftType = _typeFilter;
+    String draftDate = _dateFilter;
+    String draftTime = _timeFilter;
+    final highlighted = _history
+        .map((e) => e.scheduledDate.trim().replaceAll('-', '/'))
+        .where((d) => d.isNotEmpty)
+        .toSet();
+
+    await showBlurredDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final accent = AppTheme.isDark(ctx) ? AppTheme.lightBlue : AppTheme.primaryBlue;
+          final hasLocal = draftType != 'All' || draftDate != 'All Dates' || draftTime != 'Any Time';
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 420),
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(ctx),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppTheme.border(ctx)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: AppTheme.isDark(ctx) ? 0.38 : 0.14),
+                    blurRadius: 28,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(Icons.tune_rounded, color: accent, size: 19),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Filter Schedules',
+                          style: TextStyle(
+                            fontFamily: 'Outfit',
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.textPrimary(ctx),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(ctx), size: 20),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Schedule Type',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textSecondary(ctx),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final opt in const [
+                        ('All', 'All'),
+                        ('Single', 'Single'),
+                        ('Multiple', 'Multiple'),
+                        ('PDF', 'File'),
+                        ('Resend', 'Resend'),
+                        ('MultiDay', 'Multi-Day'),
+                      ])
+                        GestureDetector(
+                          onTap: () => setModalState(() => draftType = opt.$1),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: draftType == opt.$1
+                                  ? accent
+                                  : AppTheme.surfaceBg(ctx),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: draftType == opt.$1 ? accent : AppTheme.border(ctx),
+                              ),
+                            ),
+                            child: Text(
+                              opt.$2,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: draftType == opt.$1 ? Colors.white : AppTheme.textPrimary(ctx),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Date & Time',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textSecondary(ctx),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () async {
+                            final initial = draftDate == 'All Dates' ? null : DateHelpers.parseDmy(draftDate);
+                            final res = await showModernCalendarDialog(
+                              context: ctx,
+                              initialDate: initial,
+                              highlightedDmyDates: highlighted,
+                              title: 'Filter by Date',
+                              allowPastDates: true,
+                            );
+                            if (res == null) return;
+                            setModalState(() {
+                              draftDate = res.cleared
+                                  ? 'All Dates'
+                                  : (res.date != null ? res.formattedDmy : draftDate);
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: AppTheme.surfaceBg(ctx),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: draftDate != 'All Dates' ? accent : AppTheme.border(ctx),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.calendar_month_rounded, size: 17, color: draftDate != 'All Dates' ? accent : AppTheme.textSecondary(ctx)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    draftDate == 'All Dates' ? 'Any Date' : draftDate,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: draftDate != 'All Dates' ? accent : AppTheme.textPrimary(ctx),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceBg(ctx),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: draftTime != 'Any Time' ? accent : AppTheme.border(ctx),
+                            ),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: draftTime,
+                              isExpanded: true,
+                              dropdownColor: AppTheme.cardBg(ctx),
+                              borderRadius: BorderRadius.circular(14),
+                              icon: Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: draftTime != 'Any Time' ? accent : AppTheme.textSecondary(ctx)),
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: draftTime != 'Any Time' ? accent : AppTheme.textPrimary(ctx),
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 'Any Time', child: Text('Any Time')),
+                                DropdownMenuItem(value: 'Morning', child: Text('Morning')),
+                                DropdownMenuItem(value: 'Afternoon', child: Text('Afternoon')),
+                                DropdownMenuItem(value: 'Evening', child: Text('Evening')),
+                                DropdownMenuItem(value: 'Night', child: Text('Night')),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) setModalState(() => draftTime = val);
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      if (hasLocal)
+                        TextButton.icon(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _applyDashboardFilter(() {
+                              _typeFilter = 'All';
+                              _dateFilter = 'All Dates';
+                              _timeFilter = 'Any Time';
+                            });
+                          },
+                          icon: const Icon(Icons.close_rounded, size: 16, color: AppTheme.errorRed),
+                          label: const Text(
+                            'Clear',
+                            style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w700, color: AppTheme.errorRed),
+                          ),
+                        ),
+                      const Spacer(),
+                      ElevatedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _applyDashboardFilter(() {
+                            _typeFilter = draftType;
+                            _dateFilter = draftDate;
+                            _timeFilter = draftTime;
+                          }, autoSelectTab: true);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: accent,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        icon: const Icon(Icons.check_rounded, size: 17),
+                        label: const Text(
+                          'Apply Filter',
+                          style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   bool _matchesDashboardFilters(ScheduledEmail e) {
@@ -981,27 +1272,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     return true;
   }
 
-  Future<void> _pickDashboardDateFilter() async {
-    final initial = _dateFilter == 'All Dates' ? null : DateHelpers.parseDmy(_dateFilter);
-    final highlighted = _history
-        .map((e) => e.scheduledDate.trim().replaceAll('-', '/'))
-        .where((d) => d.isNotEmpty)
-        .toSet();
-    final res = await showModernCalendarDialog(
-      context: context,
-      initialDate: initial,
-      highlightedDmyDates: highlighted,
-      title: 'Filter Schedules by Date',
-      allowPastDates: true,
-    );
-    if (!mounted || res == null) return;
-    if (res.cleared) {
-      _applyDashboardFilter(() => _dateFilter = 'All Dates');
-    } else if (res.date != null) {
-      _applyDashboardFilter(() => _dateFilter = res.formattedDmy);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     // Compute summary metrics & active list in a single O(N) pass.
@@ -1021,12 +1291,18 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     }
     final hasActiveFilter = _typeFilter != 'All' || _dateFilter != 'All Dates' || _timeFilter != 'Any Time';
-    final rawTabList = _selectedTab == 0
-        ? ongoingList
-        : (_selectedTab == 1 ? completedList : _drafts);
-    final displayedList = hasActiveFilter
-        ? rawTabList.where(_matchesDashboardFilters).toList()
-        : rawTabList;
+    final filteredOngoing = hasActiveFilter
+        ? ongoingList.where(_matchesDashboardFilters).toList()
+        : ongoingList;
+    final filteredCompleted = hasActiveFilter
+        ? completedList.where(_matchesDashboardFilters).toList()
+        : completedList;
+    final filteredDrafts = hasActiveFilter
+        ? _drafts.where(_matchesDashboardFilters).toList()
+        : _drafts;
+    final displayedList = _selectedTab == 0
+        ? filteredOngoing
+        : (_selectedTab == 1 ? filteredCompleted : filteredDrafts);
 
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
@@ -1538,164 +1814,95 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
 
-          // Animated Category Tabs (Ongoing / Completed / Drafts)
+          // Animated Category Tabs (Ongoing / Completed / Drafts) + Filter Popup Trigger
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceBg(context),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.border(context)),
-                ),
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+              child: SizedBox(
+                height: 46,
                 child: Row(
                   children: [
-                    _buildTabChip(0, 'Ongoing', ongoingList.length),
-                    _buildTabChip(1, 'Completed', completedList.length),
-                    _buildTabChip(2, 'Drafts', _drafts.length),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // Compact Main Page Filter Bar (Type / Resend / Multi-Day / Calendar Date / Time)
-          SliverToBoxAdapter(
-            child: RepaintBoundary(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: SizedBox(
-                  height: 36,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    physics: const BouncingScrollPhysics(),
-                    children: [
-                      if (_isFiltering)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 8),
-                          child: Center(
-                            child: SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceBg(context),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppTheme.border(context)),
                         ),
-                      for (final opt in const [
-                        ('All', 'All'),
-                        ('Single', 'Single'),
-                        ('Multiple', 'Multiple'),
-                        ('PDF', 'File'),
-                        ('Resend', 'Resend'),
-                        ('MultiDay', 'Multi-Day'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text(opt.$2, style: const TextStyle(fontFamily: 'Inter', fontSize: 11.5, fontWeight: FontWeight.w600)),
-                            selected: _typeFilter == opt.$1,
-                            visualDensity: VisualDensity.compact,
-                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            selectedColor: AppTheme.primaryBlue.withValues(alpha: 0.16),
-                            labelStyle: TextStyle(
-                              color: _typeFilter == opt.$1 ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
-                            ),
-                            side: BorderSide(
-                              color: _typeFilter == opt.$1 ? AppTheme.primaryBlue : AppTheme.border(context),
-                            ),
-                            onSelected: (_) => _applyDashboardFilter(() => _typeFilter = opt.$1),
-                          ),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ActionChip(
-                          avatar: Icon(
-                            Icons.calendar_month_rounded,
-                            size: 14,
-                            color: _dateFilter != 'All Dates' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
-                          ),
-                          label: Text(
-                            _dateFilter == 'All Dates' ? 'Calendar' : _dateFilter,
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: _dateFilter != 'All Dates' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
-                            ),
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          backgroundColor: _dateFilter != 'All Dates'
-                              ? AppTheme.primaryBlue.withValues(alpha: 0.12)
-                              : AppTheme.surfaceBg(context),
-                          side: BorderSide(
-                            color: _dateFilter != 'All Dates' ? AppTheme.primaryBlue : AppTheme.border(context),
-                          ),
-                          onPressed: _pickDashboardDateFilter,
+                        child: Row(
+                          children: [
+                            _buildTabChip(0, 'Ongoing', filteredOngoing.length),
+                            _buildTabChip(1, 'Completed', filteredCompleted.length),
+                            _buildTabChip(2, 'Drafts', filteredDrafts.length),
+                          ],
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: PopupMenuButton<String>(
-                          tooltip: 'Filter by Time',
-                          onSelected: (val) => _applyDashboardFilter(() => _timeFilter = val),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(value: 'Any Time', child: Text('Any Time')),
-                            PopupMenuItem(value: 'Morning', child: Text('Morning (5 AM – 12 PM)')),
-                            PopupMenuItem(value: 'Afternoon', child: Text('Afternoon (12 PM – 5 PM)')),
-                            PopupMenuItem(value: 'Evening', child: Text('Evening (5 PM – 9 PM)')),
-                            PopupMenuItem(value: 'Night', child: Text('Night (9 PM – 5 AM)')),
-                          ],
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: _timeFilter != 'Any Time'
-                                  ? AppTheme.primaryBlue.withValues(alpha: 0.12)
-                                  : AppTheme.surfaceBg(context),
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: _timeFilter != 'Any Time' ? AppTheme.primaryBlue : AppTheme.border(context),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      height: 46,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: hasActiveFilter
+                              ? AppTheme.primaryBlue.withValues(alpha: 0.14)
+                              : AppTheme.surfaceBg(context),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: hasActiveFilter ? AppTheme.primaryBlue : AppTheme.border(context),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(13),
+                              onTap: _openDashboardFilterPopup,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Icon(
+                                      Icons.tune_rounded,
+                                      size: 20,
+                                      color: hasActiveFilter ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                                    ),
+                                    if (hasActiveFilter)
+                                      Positioned(
+                                        right: -2,
+                                        top: -2,
+                                        child: Container(
+                                          width: 7,
+                                          height: 7,
+                                          decoration: const BoxDecoration(
+                                            color: AppTheme.primaryBlue,
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.schedule_rounded,
-                                  size: 13.5,
-                                  color: _timeFilter != 'Any Time' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                            if (hasActiveFilter)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(13),
+                                onTap: () => _applyDashboardFilter(() {
+                                  _typeFilter = 'All';
+                                  _dateFilter = 'All Dates';
+                                  _timeFilter = 'Any Time';
+                                }),
+                                child: const Padding(
+                                  padding: EdgeInsets.only(right: 9, top: 10, bottom: 10),
+                                  child: Icon(Icons.close_rounded, size: 17, color: AppTheme.errorRed),
                                 ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  _timeFilter,
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: _timeFilter != 'Any Time' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                              ),
+                          ],
                         ),
                       ),
-                      if (hasActiveFilter)
-                        ActionChip(
-                          avatar: const Icon(Icons.close_rounded, size: 14, color: AppTheme.errorRed),
-                          label: const Text('Clear', style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.errorRed)),
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          side: BorderSide(color: AppTheme.errorRed.withValues(alpha: 0.45)),
-                          onPressed: () => _applyDashboardFilter(() {
-                            _typeFilter = 'All';
-                            _dateFilter = 'All Dates';
-                            _timeFilter = 'Any Time';
-                          }),
-                        ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1813,14 +2020,52 @@ class _DashboardScreenState extends State<DashboardScreen>
             borderRadius: BorderRadius.circular(10),
           ),
           child: Center(
-            child: Text(
-              '$label ($count)',
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: selected ? Colors.white : AppTheme.textSecondary(context),
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$label (',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? Colors.white : AppTheme.textSecondary(context),
+                  ),
+                ),
+                SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: Center(
+                    child: _isFiltering
+                        ? SizedBox(
+                            width: 10,
+                            height: 10,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: selected ? Colors.white : AppTheme.primaryBlue,
+                            ),
+                          )
+                        : Text(
+                            '$count',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 11.5,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                              color: selected ? Colors.white : AppTheme.textSecondary(context),
+                            ),
+                          ),
+                  ),
+                ),
+                Text(
+                  ')',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? Colors.white : AppTheme.textSecondary(context),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -6247,25 +6492,51 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               buildDefaultDragHandles: false,
                               itemCount: pendingCount,
                               onReorderStart: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-                              proxyDecorator: (child, index, animation) => Material(
-                                color: Colors.transparent,
-                                elevation: 0,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.cardBg(context),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: AppTheme.primaryBlue, width: 1.5),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: AppTheme.primaryBlue.withValues(alpha: 0.18),
-                                        blurRadius: 12,
-                                        offset: const Offset(0, 4),
+                              proxyDecorator: (child, index, animation) {
+                                final i = lockedCount + index;
+                                final text = i < _emailControllers.length ? _emailControllers[i].text.trim() : '';
+                                return Align(
+                                  alignment: Alignment.topCenter,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    elevation: 0,
+                                    child: Container(
+                                      height: 50,
+                                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.cardBg(context),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: AppTheme.primaryBlue, width: 1.5),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: AppTheme.primaryBlue.withValues(alpha: 0.16),
+                                            blurRadius: 10,
+                                            offset: const Offset(0, 4),
+                                          ),
+                                        ],
                                       ),
-                                    ],
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.drag_handle_rounded, size: 18, color: AppTheme.primaryBlue),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              text.isEmpty ? 'Recipient ${i + 1} email' : text,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 14,
+                                                color: text.isEmpty ? AppTheme.textSecondary(context) : AppTheme.textPrimary(context),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                  child: child,
-                                ),
-                              ),
+                                );
+                              },
                               onReorder: (oldLocal, newLocal) {
                                 setState(() {
                                   if (newLocal > oldLocal) newLocal -= 1;
@@ -6734,25 +7005,48 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                             buildDefaultDragHandles: false,
                                             itemCount: pendingCount,
                                             onReorderStart: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-                                            proxyDecorator: (child, index, animation) => Material(
-                                              color: Colors.transparent,
-                                              elevation: 0,
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  color: AppTheme.cardBg(context),
-                                                  borderRadius: BorderRadius.circular(10),
-                                                  border: Border.all(color: AppTheme.primaryBlue, width: 1.5),
-                                                  boxShadow: [
-                                                    BoxShadow(
-                                                      color: AppTheme.primaryBlue.withValues(alpha: 0.16),
-                                                      blurRadius: 10,
-                                                      offset: const Offset(0, 3),
-                                                    ),
-                                                  ],
+                                            proxyDecorator: (child, index, animation) {
+                                              final idx = lockedCount + index;
+                                              final addr = idx < _pdfEmails.length ? _pdfEmails[idx] : '';
+                                              return Material(
+                                                color: Colors.transparent,
+                                                elevation: 0,
+                                                child: Container(
+                                                  height: 40,
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                                  decoration: BoxDecoration(
+                                                    color: AppTheme.cardBg(context),
+                                                    borderRadius: BorderRadius.circular(10),
+                                                    border: Border.all(color: AppTheme.primaryBlue, width: 1.5),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: AppTheme.primaryBlue.withValues(alpha: 0.16),
+                                                        blurRadius: 10,
+                                                        offset: const Offset(0, 3),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  child: Row(
+                                                    children: [
+                                                      const Icon(Icons.drag_handle_rounded, size: 17, color: AppTheme.primaryBlue),
+                                                      const SizedBox(width: 8),
+                                                      Expanded(
+                                                        child: Text(
+                                                          addr,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            fontFamily: 'Inter',
+                                                            fontSize: 13,
+                                                            color: AppTheme.textPrimary(context),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
                                                 ),
-                                                child: child,
-                                              ),
-                                            ),
+                                              );
+                                            },
                                             onReorder: (oldLocal, newLocal) {
                                               setState(() {
                                                 if (newLocal > oldLocal) newLocal -= 1;
