@@ -51,6 +51,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   int _tabSlideDir = 1;
   bool _isLoading = true;
   int _totalDailySent = 0;
+  String _typeFilter = 'All'; // All | Single | Multiple | PDF | Resend | MultiDay
+  String _dateFilter = 'All Dates';
+  String _timeFilter = 'Any Time'; // Any Time | Morning | Afternoon | Evening | Night
+  bool _isFiltering = false;
+  Timer? _filterSpinnerTimer;
 
   Timer? _refreshTimer;
   Timer? _countdownTimer;
@@ -299,6 +304,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _notifTapSub?.cancel();
     _refreshTimer?.cancel();
     _countdownTimer?.cancel();
+    _filterSpinnerTimer?.cancel();
     _updateCheckTimer?.cancel();
     _midnightResetTimer?.cancel();
     _alertDismissTimer?.cancel();
@@ -935,6 +941,67 @@ class _DashboardScreenState extends State<DashboardScreen>
     });
   }
 
+  void _applyDashboardFilter(VoidCallback mutate) {
+    _filterSpinnerTimer?.cancel();
+    setState(() {
+      mutate();
+      _isFiltering = true;
+    });
+    _filterSpinnerTimer = Timer(const Duration(milliseconds: 140), () {
+      if (mounted) setState(() => _isFiltering = false);
+    });
+  }
+
+  bool _matchesDashboardFilters(ScheduledEmail e) {
+    if (_typeFilter == 'Single' && e.type != 'Single') return false;
+    if (_typeFilter == 'Multiple' && e.type != 'Multiple') return false;
+    if (_typeFilter == 'PDF' && e.type != 'PDF') return false;
+    if (_typeFilter == 'Resend' &&
+        e.resentAt == null &&
+        !(e.scheduleName?.toLowerCase().contains('resend') ?? false) &&
+        !e.status.toLowerCase().contains('resend')) {
+      return false;
+    }
+    if (_typeFilter == 'MultiDay' && !(e.dailyLimit > 0 && e.recipients.length > e.dailyLimit)) {
+      return false;
+    }
+    if (_dateFilter != 'All Dates') {
+      final norm = e.scheduledDate.trim().replaceAll('-', '/');
+      if (norm != _dateFilter) return false;
+    }
+    if (_timeFilter != 'Any Time') {
+      final dt = BackendService.parseScheduleDateTime(e.scheduledDate, e.scheduledTime);
+      if (dt == null) return false;
+      final h = dt.hour;
+      if (_timeFilter == 'Morning' && (h < 5 || h >= 12)) return false;
+      if (_timeFilter == 'Afternoon' && (h < 12 || h >= 17)) return false;
+      if (_timeFilter == 'Evening' && (h < 17 || h >= 21)) return false;
+      if (_timeFilter == 'Night' && (h >= 5 && h < 21)) return false;
+    }
+    return true;
+  }
+
+  Future<void> _pickDashboardDateFilter() async {
+    final initial = _dateFilter == 'All Dates' ? null : DateHelpers.parseDmy(_dateFilter);
+    final highlighted = _history
+        .map((e) => e.scheduledDate.trim().replaceAll('-', '/'))
+        .where((d) => d.isNotEmpty)
+        .toSet();
+    final res = await showModernCalendarDialog(
+      context: context,
+      initialDate: initial,
+      highlightedDmyDates: highlighted,
+      title: 'Filter Schedules by Date',
+      allowPastDates: true,
+    );
+    if (!mounted || res == null) return;
+    if (res.cleared) {
+      _applyDashboardFilter(() => _dateFilter = 'All Dates');
+    } else if (res.date != null) {
+      _applyDashboardFilter(() => _dateFilter = res.formattedDmy);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // Compute summary metrics & active list in a single O(N) pass.
@@ -953,9 +1020,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         ongoingList.add(e);
       }
     }
-    final displayedList = _selectedTab == 0
+    final hasActiveFilter = _typeFilter != 'All' || _dateFilter != 'All Dates' || _timeFilter != 'Any Time';
+    final rawTabList = _selectedTab == 0
         ? ongoingList
         : (_selectedTab == 1 ? completedList : _drafts);
+    final displayedList = hasActiveFilter
+        ? rawTabList.where(_matchesDashboardFilters).toList()
+        : rawTabList;
 
     return Scaffold(
       backgroundColor: AppTheme.scaffoldBg(context),
@@ -1470,7 +1541,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           // Animated Category Tabs (Ongoing / Completed / Drafts)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
               child: Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
@@ -1484,6 +1555,147 @@ class _DashboardScreenState extends State<DashboardScreen>
                     _buildTabChip(1, 'Completed', completedList.length),
                     _buildTabChip(2, 'Drafts', _drafts.length),
                   ],
+                ),
+              ),
+            ),
+          ),
+
+          // Compact Main Page Filter Bar (Type / Resend / Multi-Day / Calendar Date / Time)
+          SliverToBoxAdapter(
+            child: RepaintBoundary(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      if (_isFiltering)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 8),
+                          child: Center(
+                            child: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                        ),
+                      for (final opt in const [
+                        ('All', 'All'),
+                        ('Single', 'Single'),
+                        ('Multiple', 'Multiple'),
+                        ('PDF', 'File'),
+                        ('Resend', 'Resend'),
+                        ('MultiDay', 'Multi-Day'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(opt.$2, style: const TextStyle(fontFamily: 'Inter', fontSize: 11.5, fontWeight: FontWeight.w600)),
+                            selected: _typeFilter == opt.$1,
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            selectedColor: AppTheme.primaryBlue.withValues(alpha: 0.16),
+                            labelStyle: TextStyle(
+                              color: _typeFilter == opt.$1 ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                            ),
+                            side: BorderSide(
+                              color: _typeFilter == opt.$1 ? AppTheme.primaryBlue : AppTheme.border(context),
+                            ),
+                            onSelected: (_) => _applyDashboardFilter(() => _typeFilter = opt.$1),
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          avatar: Icon(
+                            Icons.calendar_month_rounded,
+                            size: 14,
+                            color: _dateFilter != 'All Dates' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                          ),
+                          label: Text(
+                            _dateFilter == 'All Dates' ? 'Calendar' : _dateFilter,
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _dateFilter != 'All Dates' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                            ),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: _dateFilter != 'All Dates'
+                              ? AppTheme.primaryBlue.withValues(alpha: 0.12)
+                              : AppTheme.surfaceBg(context),
+                          side: BorderSide(
+                            color: _dateFilter != 'All Dates' ? AppTheme.primaryBlue : AppTheme.border(context),
+                          ),
+                          onPressed: _pickDashboardDateFilter,
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: PopupMenuButton<String>(
+                          tooltip: 'Filter by Time',
+                          onSelected: (val) => _applyDashboardFilter(() => _timeFilter = val),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 'Any Time', child: Text('Any Time')),
+                            PopupMenuItem(value: 'Morning', child: Text('Morning (5 AM – 12 PM)')),
+                            PopupMenuItem(value: 'Afternoon', child: Text('Afternoon (12 PM – 5 PM)')),
+                            PopupMenuItem(value: 'Evening', child: Text('Evening (5 PM – 9 PM)')),
+                            PopupMenuItem(value: 'Night', child: Text('Night (9 PM – 5 AM)')),
+                          ],
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: _timeFilter != 'Any Time'
+                                  ? AppTheme.primaryBlue.withValues(alpha: 0.12)
+                                  : AppTheme.surfaceBg(context),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: _timeFilter != 'Any Time' ? AppTheme.primaryBlue : AppTheme.border(context),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.schedule_rounded,
+                                  size: 13.5,
+                                  color: _timeFilter != 'Any Time' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _timeFilter,
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _timeFilter != 'Any Time' ? AppTheme.primaryBlue : AppTheme.textSecondary(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (hasActiveFilter)
+                        ActionChip(
+                          avatar: const Icon(Icons.close_rounded, size: 14, color: AppTheme.errorRed),
+                          label: const Text('Clear', style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, fontWeight: FontWeight.w600, color: AppTheme.errorRed)),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          side: BorderSide(color: AppTheme.errorRed.withValues(alpha: 0.45)),
+                          onPressed: () => _applyDashboardFilter(() {
+                            _typeFilter = 'All';
+                            _dateFilter = 'All Dates';
+                            _timeFilter = 'Any Time';
+                          }),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1520,19 +1732,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                         padding: EdgeInsets.symmetric(vertical: 80),
                         child: Center(child: CircularProgressIndicator()),
                       )
-                    : displayedList.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 40),
-                            child: _selectedTab == 2
-                                ? Center(
-                                    child: Text(
-                                      'No saved drafts yet',
-                                      style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
-                                    ),
-                                  )
-                                : _EmptyState(onTap: () => _openScheduleModal()),
+                    : (_isFiltering
+                        ? const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 64),
+                            child: Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
                           )
-                        : Padding(
+                        : displayedList.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 40),
+                                child: hasActiveFilter
+                                    ? Center(
+                                        child: Text(
+                                          'No schedules match the selected filters.',
+                                          style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
+                                        ),
+                                      )
+                                    : (_selectedTab == 2
+                                        ? Center(
+                                            child: Text(
+                                              'No saved drafts yet',
+                                              style: TextStyle(fontFamily: 'Inter', fontSize: 14, color: AppTheme.textSecondary(context)),
+                                            ),
+                                          )
+                                        : _EmptyState(onTap: () => _openScheduleModal())),
+                              )
+                            : Padding(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
                             child: ListView.builder(
                               shrinkWrap: true,
@@ -1558,7 +1782,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                                 );
                               },
                             ),
-                          ),
+                          )),
               ),
             ),
           ),
@@ -4299,8 +4523,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
   TemplateItem? _selectedSubject;
   TemplateItem? _selectedBody;
 
+  final _singleEmailController = TextEditingController();
+  final _singleEmailFocusNode = FocusNode();
   List<TextEditingController> _emailControllers = [TextEditingController()];
   List<FocusNode> _emailFocusNodes = [FocusNode()];
+  final Map<TextEditingController, int> _multiPrevLengths = {};
   String? _pdfPath;
   List<String> _pdfEmails = [];
   final List<({String name, List<String> emails})> _uploadedSources = [];
@@ -4347,6 +4574,21 @@ class _ScheduleModalState extends State<_ScheduleModal>
       _isStartedEditLocked ||
       (widget.isDraft && (widget.editEmail?.scheduleName?.trim().isNotEmpty ?? false));
 
+  bool get _isActiveScheduleNameConflict {
+    if (widget.editEmail != null || widget.isDraft) return false;
+    final norm = _scheduleNameController.text.trim().toLowerCase();
+    if (norm.isEmpty) return false;
+    final draftNames = widget.existingDrafts
+        .map((d) => d.scheduleName?.trim().toLowerCase() ?? '')
+        .toSet();
+    return widget.existingScheduleNames.contains(norm) && !draftNames.contains(norm);
+  }
+
+  bool get _isNewScheduleNameReady {
+    if (widget.editEmail != null || widget.isDraft) return true;
+    return _scheduleNameController.text.trim().isNotEmpty && !_isActiveScheduleNameConflict;
+  }
+
   void _onScheduleNameChanged() {
     if (_isDraftNameLocked) return;
     final norm = _scheduleNameController.text.trim().toLowerCase();
@@ -4392,7 +4634,9 @@ class _ScheduleModalState extends State<_ScheduleModal>
       _dateController.text = e.scheduledDate;
       _isAm = e.scheduledTime.isEmpty || e.scheduledTime.contains('AM');
       _timeController.text = e.scheduledTime.replaceAll(RegExp(r' AM| PM'), '');
-      if (_sendType == 'Single' || _sendType == 'Multiple') {
+      if (_sendType == 'Single') {
+        _singleEmailController.text = e.recipients.isNotEmpty ? e.recipients.first : '';
+      } else if (_sendType == 'Multiple') {
         _emailControllers = e.recipients.isNotEmpty
             ? e.recipients.map((r) => TextEditingController(text: r)).toList()
             : [TextEditingController()];
@@ -4538,7 +4782,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
       // Detach IME cleanly before backgrounding so Android never leaves a blank keyboard gap on return.
       FocusManager.instance.primaryFocus?.unfocus();
       SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
-      if (state == AppLifecycleState.paused && !_savedOrSubmitted && widget.isDraft) {
+      if (state == AppLifecycleState.paused && !_savedOrSubmitted && (widget.isDraft || widget.editEmail == null)) {
         unawaited(_autoSaveDraftIfNeeded());
       }
     } else if (state == AppLifecycleState.resumed) {
@@ -4559,6 +4803,8 @@ class _ScheduleModalState extends State<_ScheduleModal>
     _senderController.dispose();
     _scheduleNameController.dispose();
     _addPdfEmailController.dispose();
+    _singleEmailController.dispose();
+    _singleEmailFocusNode.dispose();
     for (var c in _emailControllers) c.dispose();
     for (var f in _emailFocusNodes) f.dispose();
     for (var c in _pdfEmailControllers) c.dispose();
@@ -4890,6 +5136,18 @@ class _ScheduleModalState extends State<_ScheduleModal>
       for (final raw in _pdfEmails) {
         final norm = raw.trim().toLowerCase();
         if (norm.isNotEmpty && seenRecipients.add(norm)) recipients.add(norm);
+      }
+    } else if (_sendType == 'Single') {
+      final e = _singleEmailController.text.trim().toLowerCase();
+      if (e.isEmpty || !_isValidEmail(e)) {
+        _showMsg('recipient', 'Please enter a valid recipient email address.');
+        return;
+      }
+      recipients.add(e);
+      final remainingForDate = (50 - _currentSenderUsage).clamp(0, 50);
+      if (recipients.length > remainingForDate) {
+        _showMsg('recipient', 'Only $remainingForDate of 50 slots remaining for $sender on $selectedDate.');
+        return;
       }
     } else {
       for (var c in _emailControllers) {
@@ -5229,28 +5487,13 @@ class _ScheduleModalState extends State<_ScheduleModal>
     widget.onDraftChanged?.call();
   }
 
-  bool get _hasActiveWarning =>
-      _isSenderErr ||
-      _isRecipientErr ||
-      _isDateErr ||
-      _isScheduleNameErr ||
-      _isSubjectErr ||
-      _isBodyErr ||
-      _isScheduleNameDuplicate ||
-      _dateQuotaFull ||
-      (_currentSenderUsage >= 50 && _dateController.text.trim() == DateHelpers.todayDmy());
-
   Future<void> _autoSaveDraftIfNeeded() async {
     if (_savedOrSubmitted) return;
-    // Never create a draft while making a new schedule or when any warning is active.
-    if (widget.editEmail == null || !widget.isDraft || _hasActiveWarning) return;
+    // Only auto-save for new schedules (once a name is typed) or when editing an existing draft.
+    if (widget.editEmail != null && !widget.isDraft) return;
     final sender = _senderController.text.trim();
     final name = _scheduleNameController.text.trim();
-    if (name.isNotEmpty &&
-        !widget.isDraft &&
-        widget.existingScheduleNames.contains(name.toLowerCase())) {
-      return;
-    }
+    if (name.isEmpty || _isActiveScheduleNameConflict) return;
     final subject = _useSavedFormat
         ? (_selectedSubject?.content ?? '')
         : _subjectController.text;
@@ -5259,11 +5502,13 @@ class _ScheduleModalState extends State<_ScheduleModal>
         : _bodyController.text;
     final recipients = _sendType == 'PDF'
         ? _pdfEmails.toSet().toList()
-        : _emailControllers
-            .map((c) => c.text.trim())
-            .where((e) => e.isNotEmpty)
-            .toSet()
-            .toList();
+        : (_sendType == 'Single'
+            ? (_singleEmailController.text.trim().isNotEmpty ? [_singleEmailController.text.trim()] : <String>[])
+            : _emailControllers
+                .map((c) => c.text.trim())
+                .where((e) => e.isNotEmpty)
+                .toSet()
+                .toList());
 
     final hasAnyContent = name.isNotEmpty ||
         sender.isNotEmpty ||
@@ -5388,7 +5633,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
   Widget build(BuildContext context) {
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop && !_savedOrSubmitted && widget.isDraft && !_hasActiveWarning) {
+        if (didPop && !_savedOrSubmitted && (widget.isDraft || widget.editEmail == null)) {
           unawaited(_autoSaveDraftIfNeeded());
         }
       },
@@ -5601,8 +5846,43 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     }),
                   ],
                   _buildFieldMsg(_scheduleNameMsg, _isScheduleNameErr),
+                  if (!_isNewScheduleNameReady)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, left: 4),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _isActiveScheduleNameConflict ? Icons.error_outline_rounded : Icons.lock_outline_rounded,
+                            size: 14,
+                            color: _isActiveScheduleNameConflict ? AppTheme.errorRed : AppTheme.warningAmber,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _isActiveScheduleNameConflict
+                                  ? 'This schedule name already exists — enter a unique name to unlock fields.'
+                                  : 'Enter a unique schedule name first to unlock the rest of the form.',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: _isActiveScheduleNameConflict ? AppTheme.errorRed : AppTheme.warningAmber,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   const SizedBox(height: 24),
 
+                  IgnorePointer(
+                    ignoring: !_isNewScheduleNameReady,
+                    child: AnimatedOpacity(
+                      duration: const Duration(milliseconds: 180),
+                      opacity: _isNewScheduleNameReady ? 1.0 : 0.42,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                   // â”€â”€ Section 2: Sender â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                   _SectionHeader(title: '2  Sender Account', icon: Icons.account_circle_rounded),
                   const SizedBox(height: 10),
@@ -5912,23 +6192,18 @@ class _ScheduleModalState extends State<_ScheduleModal>
                   // Recipient inputs
 
                   if (_sendType == 'Single')
-                    ...List.generate(_emailControllers.length, (i) {
-                      while (_emailFocusNodes.length <= i) {
-                        _emailFocusNodes.add(FocusNode());
-                      }
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: TextField(
-                          controller: _emailControllers[i],
-                          focusNode: _emailFocusNodes[i],
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: InputDecoration(
-                            hintText: 'Recipient ${i + 1} email',
-                            prefixIcon: const Icon(Icons.email_outlined, size: 18),
-                          ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: TextField(
+                        controller: _singleEmailController,
+                        focusNode: _singleEmailFocusNode,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          hintText: 'Recipient email address',
+                          prefixIcon: Icon(Icons.email_outlined, size: 18),
                         ),
-                      );
-                    })
+                      ),
+                    )
                   else if (_sendType == 'Multiple')
                     Builder(builder: (context) {
                       final lockedCount = _isStartedEditLocked
@@ -5971,6 +6246,26 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               physics: const NeverScrollableScrollPhysics(),
                               buildDefaultDragHandles: false,
                               itemCount: pendingCount,
+                              onReorderStart: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+                              proxyDecorator: (child, index, animation) => Material(
+                                color: Colors.transparent,
+                                elevation: 0,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.cardBg(context),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: AppTheme.primaryBlue, width: 1.5),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppTheme.primaryBlue.withValues(alpha: 0.18),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: child,
+                                ),
+                              ),
                               onReorder: (oldLocal, newLocal) {
                                 setState(() {
                                   if (newLocal > oldLocal) newLocal -= 1;
@@ -5987,46 +6282,91 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               itemBuilder: (ctx, localIdx) {
                                 final i = lockedCount + localIdx;
                                 final ctrl = _emailControllers[i];
-                                return ReorderableDelayedDragStartListener(
+                                return Padding(
                                   key: ObjectKey(ctrl),
-                                  index: localIdx,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: TextField(
-                                      controller: ctrl,
-                                      focusNode: _emailFocusNodes[i],
-                                      keyboardType: TextInputType.emailAddress,
-                                      onChanged: (val) {
-                                        // Auto-append & focus a fresh row up to 50 max in Multiple mode.
-                                        if (i == _emailControllers.length - 1 && val.trim().isNotEmpty) {
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: TextField(
+                                    controller: ctrl,
+                                    focusNode: _emailFocusNodes[i],
+                                    keyboardType: TextInputType.emailAddress,
+                                    textInputAction: TextInputAction.next,
+                                    onSubmitted: (_) {
+                                      if (i == _emailControllers.length - 1 && ctrl.text.trim().isNotEmpty) {
+                                        if (_emailControllers.length >= 50) {
+                                          _showMultipleLimitPopup();
+                                        } else {
+                                          _appendMultipleRecipientField(focusNew: true);
+                                        }
+                                      } else if (i + 1 < _emailFocusNodes.length) {
+                                        _emailFocusNodes[i + 1].requestFocus();
+                                      }
+                                    },
+                                    onChanged: (val) {
+                                      final prevLen = _multiPrevLengths[ctrl] ?? 0;
+                                      _multiPrevLengths[ctrl] = val.length;
+                                      // Only auto-split/append on paste — never steal focus while typing manually.
+                                      final isPaste = (val.length - prevLen) > 2;
+                                      if (!isPaste) return;
+                                      if (RegExp(r'[,;\n\r]').hasMatch(val)) {
+                                        final parts = val
+                                            .split(RegExp(r'[,;\n\r]+'))
+                                            .map((p) => p.trim())
+                                            .where((p) => p.isNotEmpty)
+                                            .toList();
+                                        if (parts.isNotEmpty) {
+                                          ctrl.text = parts.first;
+                                          ctrl.selection = TextSelection.collapsed(offset: parts.first.length);
+                                          _multiPrevLengths[ctrl] = parts.first.length;
+                                          setState(() {
+                                            for (final extra in parts.skip(1)) {
+                                              if (_emailControllers.length >= 50) break;
+                                              final nc = TextEditingController(text: extra);
+                                              _multiPrevLengths[nc] = extra.length;
+                                              _emailControllers.insert(i + 1, nc);
+                                              _emailFocusNodes.insert(i + 1, FocusNode());
+                                            }
+                                          });
                                           if (_emailControllers.length >= 50) {
                                             _showMultipleLimitPopup();
-                                          } else {
+                                          } else if (_emailControllers.last.text.trim().isNotEmpty) {
                                             _appendMultipleRecipientField(focusNew: true);
                                           }
                                         }
-                                      },
-                                      decoration: InputDecoration(
-                                        hintText: 'Recipient ${i + 1} email',
-                                        prefixIcon: ReorderableDragStartListener(
-                                          index: localIdx,
-                                          child: const Icon(Icons.drag_handle_rounded, size: 18, color: AppTheme.textLight),
+                                      } else if (i == _emailControllers.length - 1 && _isValidEmail(val.trim())) {
+                                        if (_emailControllers.length >= 50) {
+                                          _showMultipleLimitPopup();
+                                        } else {
+                                          _appendMultipleRecipientField(focusNew: true);
+                                        }
+                                      }
+                                    },
+                                    decoration: InputDecoration(
+                                      hintText: 'Recipient ${i + 1} email',
+                                      prefixIcon: ReorderableDragStartListener(
+                                        index: localIdx,
+                                        child: const MouseRegion(
+                                          cursor: SystemMouseCursors.grab,
+                                          child: Padding(
+                                            padding: EdgeInsets.all(12),
+                                            child: Icon(Icons.drag_handle_rounded, size: 18, color: AppTheme.textLight),
+                                          ),
                                         ),
-                                        suffixIcon: _emailControllers.length - lockedCount > 1
-                                            ? IconButton(
-                                                icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
-                                                onPressed: () {
-                                                  setState(() {
-                                                    final removed = _emailControllers.removeAt(i);
-                                                    removed.dispose();
-                                                    if (i < _emailFocusNodes.length) {
-                                                      _emailFocusNodes.removeAt(i).dispose();
-                                                    }
-                                                  });
-                                                },
-                                              )
-                                            : null,
                                       ),
+                                      suffixIcon: _emailControllers.length - lockedCount > 1
+                                          ? IconButton(
+                                              icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
+                                              onPressed: () {
+                                                setState(() {
+                                                  final removed = _emailControllers.removeAt(i);
+                                                  _multiPrevLengths.remove(removed);
+                                                  removed.dispose();
+                                                  if (i < _emailFocusNodes.length) {
+                                                    _emailFocusNodes.removeAt(i).dispose();
+                                                  }
+                                                });
+                                              },
+                                            )
+                                          : null,
                                     ),
                                   ),
                                 );
@@ -6393,6 +6733,26 @@ class _ScheduleModalState extends State<_ScheduleModal>
                                             physics: const NeverScrollableScrollPhysics(),
                                             buildDefaultDragHandles: false,
                                             itemCount: pendingCount,
+                                            onReorderStart: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+                                            proxyDecorator: (child, index, animation) => Material(
+                                              color: Colors.transparent,
+                                              elevation: 0,
+                                              child: Container(
+                                                decoration: BoxDecoration(
+                                                  color: AppTheme.cardBg(context),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  border: Border.all(color: AppTheme.primaryBlue, width: 1.5),
+                                                  boxShadow: [
+                                                    BoxShadow(
+                                                      color: AppTheme.primaryBlue.withValues(alpha: 0.16),
+                                                      blurRadius: 10,
+                                                      offset: const Offset(0, 3),
+                                                    ),
+                                                  ],
+                                                ),
+                                                child: child,
+                                              ),
+                                            ),
                                             onReorder: (oldLocal, newLocal) {
                                               setState(() {
                                                 if (newLocal > oldLocal) newLocal -= 1;
@@ -6927,6 +7287,10 @@ class _ScheduleModalState extends State<_ScheduleModal>
                               ),
                       ),
                     ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),

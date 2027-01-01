@@ -202,7 +202,7 @@ class BlurredPageRoute<T> extends PageRouteBuilder<T> {
         );
 }
 
-/// Opens a dialog over a hardware-cached blur + translucent scrim with smooth 120Hz scale + fade.
+/// Opens a dialog over a static low-cost blur + smooth 120Hz scale + fade without per-frame saveLayer re-blurs.
 Future<T?> showBlurredDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -213,7 +213,7 @@ Future<T?> showBlurredDialog<T>({
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.42),
-    transitionDuration: const Duration(milliseconds: 190),
+    transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (ctx, animation, secondaryAnimation) => builder(ctx),
     transitionBuilder: (ctx, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(
@@ -224,23 +224,21 @@ Future<T?> showBlurredDialog<T>({
       return Stack(
         fit: StackFit.expand,
         children: [
-          FadeTransition(
-            opacity: curved,
-            child: IgnorePointer(
+          if (animation.value > 0.04)
+            IgnorePointer(
               child: RepaintBoundary(
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
                   child: const SizedBox.expand(),
                 ),
               ),
             ),
-          ),
           Center(
             child: RepaintBoundary(
               child: FadeTransition(
                 opacity: curved,
                 child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+                  scale: Tween<double>(begin: 0.95, end: 1.0).animate(curved),
                   child: child,
                 ),
               ),
@@ -252,7 +250,7 @@ Future<T?> showBlurredDialog<T>({
   );
 }
 
-/// Opens a bottom sheet over a hardware-cached blur with smooth 120Hz slide + fade.
+/// Opens a bottom sheet over a static low-cost blur with smooth 120Hz slide + fade.
 Future<T?> showBlurredBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -262,7 +260,7 @@ Future<T?> showBlurredBottomSheet<T>({
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.45),
-    transitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: const Duration(milliseconds: 190),
     pageBuilder: (ctx, animation, secondaryAnimation) => SafeArea(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -281,23 +279,21 @@ Future<T?> showBlurredBottomSheet<T>({
       return Stack(
         fit: StackFit.expand,
         children: [
-          FadeTransition(
-            opacity: curved,
-            child: IgnorePointer(
+          if (animation.value > 0.04)
+            IgnorePointer(
               child: RepaintBoundary(
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
                   child: const SizedBox.expand(),
                 ),
               ),
             ),
-          ),
           RepaintBoundary(
             child: FadeTransition(
               opacity: curved,
               child: SlideTransition(
                 position: Tween<Offset>(
-                  begin: const Offset(0, 0.08),
+                  begin: const Offset(0, 0.07),
                   end: Offset.zero,
                 ).animate(curved),
                 child: child,

@@ -170,6 +170,9 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> with WidgetsBindi
 
   Future<void> _setPref(String key, bool value, VoidCallback apply) async {
     setState(apply);
+    if (key == NotificationService.prefVibrationKey && value) {
+      HapticFeedback.mediumImpact();
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(key, value);
   }

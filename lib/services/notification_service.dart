@@ -229,9 +229,15 @@ class NotificationService {
     }
   }
 
-  static String _channelId(String base, String? soundUri) {
-    if (soundUri == null || soundUri.isEmpty) return base;
-    return '${base}_${soundUri.hashCode.abs()}';
+  static String _channelId(
+    String base,
+    String? soundUri, {
+    bool sound = true,
+    bool vibration = true,
+  }) {
+    final flag = 's${sound ? 1 : 0}_v${vibration ? 1 : 0}';
+    if (!sound || soundUri == null || soundUri.isEmpty) return '${base}_$flag';
+    return '${base}_${flag}_${soundUri.hashCode.abs()}';
   }
 
   static Color get _notifAccentColor {
@@ -429,7 +435,12 @@ class NotificationService {
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId(channelBase, prefs.sound ? prefs.soundUri : null),
+        _channelId(
+          channelBase,
+          prefs.soundUri,
+          sound: prefs.sound,
+          vibration: prefs.vibration,
+        ),
         channelName,
         channelDescription: 'Single consolidated MailFlow campaign notification',
         importance: Importance.high,
@@ -439,6 +450,7 @@ class NotificationService {
             ? UriAndroidNotificationSound(prefs.soundUri!)
             : null,
         enableVibration: prefs.vibration,
+        vibrationPattern: prefs.vibration ? Int64List.fromList([0, 220, 110, 220]) : null,
         ongoing: false,
         autoCancel: true,
         showProgress: false,
@@ -478,19 +490,30 @@ class NotificationService {
     bool silent = false,
   }) async {
     if (!_isSupported) return;
+    final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await initialize();
     final name = _labelFor(email);
     final total = email.recipients.length;
     final pct = ((60 - secondsLeft) / 60 * 100).round().clamp(0, 100);
+    final useSound = !silent && prefs.sound;
+    final useVibe = !silent && prefs.vibration;
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        silent ? 'mailflow_sending_progress' : 'mailflow_sending_start',
+        silent
+            ? 'mailflow_sending_progress'
+            : _channelId('mailflow_sending_start', prefs.soundUri, sound: useSound, vibration: useVibe),
         silent ? 'Live Sending Progress' : 'Mail Sending Started',
         channelDescription: 'Countdown and live progress for scheduled emails',
         importance: silent ? Importance.low : Importance.high,
         priority: silent ? Priority.low : Priority.high,
-        playSound: !silent,
+        playSound: useSound,
+        sound: (useSound && prefs.soundUri != null && prefs.soundUri!.isNotEmpty)
+            ? UriAndroidNotificationSound(prefs.soundUri!)
+            : null,
+        enableVibration: useVibe,
+        vibrationPattern: useVibe ? Int64List.fromList([0, 180, 90, 180]) : null,
         onlyAlertOnce: true,
         ongoing: false,
         autoCancel: true,
@@ -499,10 +522,10 @@ class NotificationService {
         progress: (60 - secondsLeft).clamp(0, 60),
         color: _notifAccentColor,
       ),
-      iOS: DarwinNotificationDetails(presentAlert: !silent, presentBanner: !silent, presentSound: !silent),
-      macOS: DarwinNotificationDetails(presentAlert: !silent, presentBanner: !silent, presentSound: !silent),
+      iOS: DarwinNotificationDetails(presentAlert: !silent, presentBanner: !silent, presentSound: useSound),
+      macOS: DarwinNotificationDetails(presentAlert: !silent, presentBanner: !silent, presentSound: useSound),
       windows: WindowsNotificationDetails(
-        audio: silent ? WindowsNotificationAudio.silent() : WindowsNotificationAudio.preset(sound: WindowsNotificationSound.mail),
+        audio: !useSound ? WindowsNotificationAudio.silent() : WindowsNotificationAudio.preset(sound: WindowsNotificationSound.mail),
         subtitle: email.senderEmail,
         progressBars: [
           WindowsProgressBar(
@@ -574,7 +597,7 @@ class NotificationService {
 
     final startDetails = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId('mailflow_sending_start', prefs.sound ? prefs.soundUri : null),
+        _channelId('mailflow_sending_start', prefs.soundUri, sound: prefs.sound, vibration: prefs.vibration),
         'Mail Sending Started',
         channelDescription: 'Plays system sound when automated email sending begins',
         importance: Importance.max,
@@ -641,7 +664,7 @@ class NotificationService {
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId('mailflow_sending_start_v2', prefs.sound ? prefs.soundUri : null),
+        _channelId('mailflow_sending_start_v2', prefs.soundUri, sound: prefs.sound, vibration: prefs.vibration),
         'Mail Sending Started',
         channelDescription: 'Plays system sound when automated email sending begins',
         importance: Importance.max,
@@ -761,7 +784,7 @@ class NotificationService {
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId('mailflow_sending_done_v2', prefs.sound ? prefs.soundUri : null),
+        _channelId('mailflow_sending_done_v2', prefs.soundUri, sound: prefs.sound, vibration: prefs.vibration),
         'Mail Sending Completed',
         channelDescription: 'Plays system sound when an email campaign finishes',
         importance: Importance.max,
@@ -771,6 +794,7 @@ class NotificationService {
             ? UriAndroidNotificationSound(prefs.soundUri!)
             : null,
         enableVibration: prefs.vibration,
+        vibrationPattern: prefs.vibration ? Int64List.fromList([0, 220, 110, 220]) : null,
         ongoing: false,
         autoCancel: true,
         showProgress: false,
@@ -815,7 +839,7 @@ class NotificationService {
         : 'Shifted to next working day';
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId('mailflow_sending_done_v2', prefs.sound ? prefs.soundUri : null),
+        _channelId('mailflow_sending_done_v2', prefs.soundUri, sound: prefs.sound, vibration: prefs.vibration),
         'Mail Sending Completed',
         channelDescription: 'Plays system sound when an email campaign or daily batch finishes',
         importance: Importance.high,
@@ -859,7 +883,7 @@ class NotificationService {
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId('mailflow_updates_v2', prefs.sound ? prefs.soundUri : null),
+        _channelId('mailflow_updates_v2', prefs.soundUri, sound: prefs.sound, vibration: prefs.vibration),
         'Software Updates',
         channelDescription: 'Notifications for new MailFlow versions and updates',
         importance: Importance.max,
@@ -942,11 +966,12 @@ class NotificationService {
   static Future<void> showUpdateDownloadComplete(String version) async {
     if (!await _canShowNotifications()) return;
     final prefs = await _loadNotifPrefs();
+    if (!prefs.alerts) return;
     await initialize();
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
-        _channelId('mailflow_updates_v2', prefs.sound ? prefs.soundUri : null),
+        _channelId('mailflow_updates_v2', prefs.soundUri, sound: prefs.sound, vibration: prefs.vibration),
         'Software Updates',
         channelDescription: 'Notifications for new MailFlow versions and updates',
         importance: Importance.max,
@@ -956,6 +981,7 @@ class NotificationService {
             ? UriAndroidNotificationSound(prefs.soundUri!)
             : null,
         enableVibration: prefs.vibration,
+        vibrationPattern: prefs.vibration ? Int64List.fromList([0, 220, 110, 220]) : null,
         ongoing: false,
         autoCancel: true,
         showProgress: false,

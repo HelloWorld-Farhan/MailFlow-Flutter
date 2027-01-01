@@ -330,37 +330,32 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     _spinController.reset();
   }
 
-  String _statusFor(int count, int totalEmailSum) {
-    if (count <= 0) return 'Unused';
-    if (_selectedDate == 'Total') {
-      final share = totalEmailSum > 0 ? count / totalEmailSum : 0.0;
-      if (share >= 0.45) return 'Full';
-      if (share >= 0.25) return 'Near';
-      return 'Safe';
+  int _effectiveCap(int totalEmailSum, int accountCount) {
+    final isAllDays = _selectedDate == 'All' || _selectedDate == 'Total';
+    if (isAllDays && totalEmailSum > 0 && accountCount > 0) {
+      return math.max(1, (totalEmailSum / accountCount).ceil());
     }
-    if (count >= _dailyCap) return 'Full';
-    if (count >= 31) return 'Near';
+    return _dailyCap;
+  }
+
+  String _statusFor(int count, int totalEmailSum, int accountCount) {
+    if (count <= 0) return 'Unused';
+    final cap = _effectiveCap(totalEmailSum, accountCount);
+    final warnAt = math.max(1, (cap * 0.62).round());
+    if (count >= cap) return 'Full';
+    if (count >= warnAt) return 'Near';
     return 'Safe';
   }
 
-  Color _colorFor(int count, [int totalEmailSum = 0]) {
-    if (_selectedDate == 'Total') {
-      switch (_statusFor(count, totalEmailSum)) {
-        case 'Full':
-          return AppTheme.errorRed;
-        case 'Near':
-          return AppTheme.warningAmber;
-        case 'Safe':
-          return AppTheme.successGreen;
-        default:
-          return AppTheme.primaryBlue;
-      }
-    }
-    if (count >= _dailyCap) return AppTheme.errorRed;
-    if (count >= 31) return AppTheme.warningAmber;
-    if (count >= 21) return const Color(0xFFF97316);
-    if (count > 0) return AppTheme.successGreen;
-    return AppTheme.primaryBlue;
+  Color _colorFor(int count, [int totalEmailSum = 0, int accountCount = 0]) {
+    if (count <= 0) return AppTheme.primaryBlue;
+    final cap = _effectiveCap(totalEmailSum, accountCount);
+    final warnAt = math.max(1, (cap * 0.62).round());
+    final midAt = math.max(1, (cap * 0.42).round());
+    if (count >= cap) return AppTheme.errorRed;
+    if (count >= warnAt) return AppTheme.warningAmber;
+    if (count >= midAt) return const Color(0xFFF97316);
+    return AppTheme.successGreen;
   }
 
   String _todayLabel() {
@@ -414,10 +409,11 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
 
   List<MapEntry<String, int>> _filterEntries(Map<String, int> dataset, int totalEmailSum) {
     final q = _searchCtrl.text.trim().toLowerCase();
+    final accountCount = dataset.length;
     final entries = dataset.entries.where((e) {
       if (q.isNotEmpty && !e.key.contains(q)) return false;
       if (_statusFilter == 'All') return true;
-      return _statusFor(e.value, totalEmailSum) == _statusFilter;
+      return _statusFor(e.value, totalEmailSum, accountCount) == _statusFilter;
     }).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return entries;
@@ -447,8 +443,9 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
         : dataset.values.fold<int>(0, (sum, v) => sum + v);
     final entries = _filterEntries(dataset, totalUsed);
     final isAllDays = _selectedDate == 'All' || _selectedDate == 'Total';
+    final effectiveCap = _effectiveCap(totalUsed, dataset.length);
     final rawCapacity = isAllDays
-        ? dataset.length * _dailyCap * math.max(1, _history.length)
+        ? dataset.length * effectiveCap
         : dataset.length * _dailyCap;
     final remainingTotal = (rawCapacity - totalUsed).clamp(0, rawCapacity);
     final capacityPct = rawCapacity == 0 ? 0.0 : (totalUsed / rawCapacity).clamp(0.0, 1.0);
@@ -457,7 +454,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     // Distribution buckets for PowerBI stacked bar
     int safeCount = 0, nearCount = 0, fullCount = 0, unusedCount = 0;
     for (final v in dataset.values) {
-      switch (_statusFor(v, totalUsed)) {
+      switch (_statusFor(v, totalUsed, dataset.length)) {
         case 'Full':
           fullCount++;
           break;
@@ -999,10 +996,10 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   duration: const Duration(milliseconds: 160),
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                   decoration: BoxDecoration(
-                                    color: _colorFor(hoveredEntry.value, totalUsed).withValues(alpha: 0.10),
+                                    color: _colorFor(hoveredEntry.value, totalUsed, dataset.length).withValues(alpha: 0.10),
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
-                                      color: _colorFor(hoveredEntry.value, totalUsed).withValues(alpha: 0.35),
+                                      color: _colorFor(hoveredEntry.value, totalUsed, dataset.length).withValues(alpha: 0.35),
                                     ),
                                   ),
                                   child: Row(
@@ -1023,13 +1020,13 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                       const SizedBox(width: 8),
                                       Text(
                                         isAllDays
-                                            ? '${hoveredEntry.value} sent'
+                                            ? '${hoveredEntry.value}/$effectiveCap avg'
                                             : '${hoveredEntry.value}/$_dailyCap • ${math.max(0, _dailyCap - hoveredEntry.value)} left',
                                         style: TextStyle(
                                           fontFamily: 'Outfit',
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
-                                          color: _colorFor(hoveredEntry.value, totalUsed),
+                                          color: _colorFor(hoveredEntry.value, totalUsed, dataset.length),
                                         ),
                                       ),
                                     ],
@@ -1046,10 +1043,10 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   itemBuilder: (context, idx) {
                                     final item = entries[idx];
                                     final cap = isAllDays
-                                        ? math.max(_dailyCap, entries.first.value)
+                                        ? math.max(effectiveCap, entries.first.value)
                                         : _dailyCap;
                                     final ratio = (item.value / cap).clamp(0.0, 1.0);
-                                    final c = _colorFor(item.value, totalUsed);
+                                    final c = _colorFor(item.value, totalUsed, dataset.length);
                                     final isSelected = hoveredEntry?.key == item.key;
                                     final shortName = item.key.split('@').first;
                                     return MouseRegion(
@@ -1166,9 +1163,9 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   child: _HoverableQuotaCard(
                                     sender: sender,
                                     count: count,
-                                    dailyCap: _dailyCap,
+                                    dailyCap: effectiveCap,
                                     isAllDays: isAllDays,
-                                    color: _colorFor(count, totalUsed),
+                                    color: _colorFor(count, totalUsed, dataset.length),
                                     selected: _activeChartSender == sender,
                                     onTap: () => setState(() => _activeChartSender = sender),
                                   ),

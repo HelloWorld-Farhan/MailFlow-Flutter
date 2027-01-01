@@ -169,8 +169,9 @@ class BackendService {
   }
 
   /// Checks Worker health, measures round-trip latency (`slow` vs `connected` vs `offline`),
-  /// and ensures Realtime socket is connected.
+  /// ensures Realtime socket is connected, and triggers overdue dispatch when coming back online.
   static Future<bool> verifyCloudConnection() async {
+    final wasOffline = cloudStatus.value == CloudStatus.offline;
     final sw = Stopwatch()..start();
     try {
       await checkHealth();
@@ -180,6 +181,10 @@ class BackendService {
       cloudStatus.value = lastLatencyMs > 1800 ? CloudStatus.slow : CloudStatus.connected;
       if (_socket == null) {
         await _connectSocket();
+      }
+      if (wasOffline) {
+        // Reconnected after internet outage — immediately flush any overdue scheduled jobs.
+        unawaited(triggerTick().catchError((_) => <String, dynamic>{}));
       }
       return true;
     } catch (e) {
@@ -812,8 +817,12 @@ class BackendService {
             final msg = jsonDecode(raw.toString()) as Map<String, dynamic>;
             final event = msg['event'];
             if (event == 'phx_reply' && msg['payload']?['status'] == 'ok') {
+              final wasOffline = cloudStatus.value == CloudStatus.offline;
               lastCloudError = null;
               cloudStatus.value = lastLatencyMs > 1800 ? CloudStatus.slow : CloudStatus.connected;
+              if (wasOffline) {
+                unawaited(triggerTick().catchError((_) => <String, dynamic>{}));
+              }
             } else if (event == 'postgres_changes') {
               cloudStatus.value = lastLatencyMs > 1800 ? CloudStatus.slow : CloudStatus.connected;
               _realtimeDebounce?.cancel();

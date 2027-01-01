@@ -1,13 +1,15 @@
-## What's New in MailFlow v5.0.1
+## What's New in MailFlow v5.0.2
 
 ### New Features
-- Drag-and-drop recipient reordering in Multiple & File schedules across New, Draft, and Edit modes, synced directly to cloud dispatch
-- Remaining time indicator (`Left: ...`) displayed next to Total time on schedule cards
+- Main page filter bar supporting Single, Multiple, File, Resend, Multi-Day Plan, Calendar Date, and Time-of-Day filtering with real-time spinner feedback
+- Strict unique-name-first lock for new schedules with automatic Draft saving on close/minimize and automatic cleanup once scheduled
 
 ### Changes
-- Locked Schedule Name, Sender, Date, and Time when editing a schedule that has already started sending or completed a day
-- Formatted v4.0.14 and v4.0.15 release notes into clean New Features, Changes, and Improvements sections matching v5.0.0
+- Dynamic Email Limits cap for both Total and All Days (`Total / Account Count`, e.g. `3000 / 4 = 750`) driving Safe, Warning, Full, and Unused thresholds automatically
+- Android notification channel flags now encode Sound & Vibration settings so toggles take effect immediately
+- Completely separated Single and Multiple recipient inputs; Multiple auto-splits on paste without stealing focus while typing manually
 
 ### Improvements
-- Proportional Safe, Near, Full, and Unused account distribution on the Total Email Limits view
-- 120Hz/144Hz list repaint isolation and optimized campaign update path
+- Zero-lag 120Hz popup open/close by removing per-frame full-screen blur fade compositing
+- Clean border-only drag proxy and unfocus-on-drag for Multiple & File recipient reordering
+- Automatic overdue dispatch trigger when reconnecting from offline to online
