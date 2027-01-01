@@ -286,6 +286,8 @@ class BackendService {
   /// Updates a paused/scheduled campaign's metadata & remaining jobs without losing sent progress.
   static Future<void> updatePausedCampaign(ScheduledEmail email) async {
     final startLocal = parseScheduleDateTime(email.scheduledDate, email.scheduledTime) ?? DateTime.now();
+    final safeSent = email.sentCount.clamp(0, email.recipients.length);
+    final pendingRecipients = email.recipients.skip(safeSent).toList();
     await _sendWorkerRequest(
       'PATCH',
       '/campaigns/${email.id}',
@@ -300,6 +302,8 @@ class BackendService {
         'delayMinutes': email.delayMinutes,
         'forceWeekend': email.forceWeekend,
         'timezoneOffsetMinutes': startLocal.timeZoneOffset.inMinutes,
+        'recipients': email.recipients,
+        'pendingRecipients': pendingRecipients,
       },
       timeout: const Duration(seconds: 30),
       errorLabel: 'Update failed',

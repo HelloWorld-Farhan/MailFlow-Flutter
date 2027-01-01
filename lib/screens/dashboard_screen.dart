@@ -1987,10 +1987,14 @@ class _EmailCard extends StatelessWidget {
                       final gap = item.delayMinutes;
                       String fmtMin(int m) => m >= 60 ? '${m ~/ 60}h ${m % 60}m' : '$m min';
                       final totalMin = gap <= 0 ? 1 : (total - 1) * gap;
+                      final remainingCount = (total - sent).clamp(0, total);
+                      final remainingMin = gap <= 0
+                          ? (remainingCount > 0 ? 1 : 0)
+                          : (remainingCount > 1 ? (remainingCount - 1) * gap : 0);
                       final isMultiDay = item.dailyLimit > 0 && total > item.dailyLimit;
                       final summaryText = gap <= 0
-                          ? 'Instant burst • Total: ~1 min'
-                          : '${gap}m gap • Total: ${fmtMin(totalMin)}';
+                          ? 'Instant burst • Total: ~1 min • Left: ${remainingCount > 0 ? '~1 min' : '0 min'}'
+                          : '${gap}m gap • Total: ${fmtMin(totalMin)} • Left: ${fmtMin(remainingMin)}';
                       final accentColor = AppTheme.isDark(context) ? AppTheme.lightBlue : AppTheme.primaryBlue;
 
                       if (!isMultiDay) {
@@ -4336,8 +4340,11 @@ class _ScheduleModalState extends State<_ScheduleModal>
   Timer? _senderLookupDebounce;
   VideoPlayerController? _scheduleVideoCtrl;
 
+  bool get _isStartedEditLocked =>
+      widget.editEmail != null && !widget.isDraft && widget.editEmail!.sentCount > 0;
+
   bool get _isDraftNameLocked =>
-      (widget.editEmail != null && !widget.isDraft) ||
+      _isStartedEditLocked ||
       (widget.isDraft && (widget.editEmail?.scheduleName?.trim().isNotEmpty ?? false));
 
   void _onScheduleNameChanged() {
@@ -4855,16 +4862,16 @@ class _ScheduleModalState extends State<_ScheduleModal>
     try {
     final sender = _senderController.text.trim();
     if (!_isValidEmail(sender) || !_isAuthenticated) { _showMsg('sender', 'Authenticate a valid sender email first.'); return; }
-    if (!DateHelpers.isFutureDmyTime(_dateController.text, _timeController.text, _isAm)) { _showMsg('date', 'Enter a valid future date and time.'); return; }
+    if (!_isStartedEditLocked && !DateHelpers.isFutureDmyTime(_dateController.text, _timeController.text, _isAm)) { _showMsg('date', 'Enter a valid future date and time.'); return; }
 
     final selectedDate = _dateController.text.trim().isEmpty
         ? DateHelpers.todayDmy()
         : _dateController.text.trim();
-    if (_sendType != 'Single' && DateHelpers.isWeekendDmy(selectedDate)) {
+    if (!_isStartedEditLocked && _sendType != 'Single' && DateHelpers.isWeekendDmy(selectedDate)) {
       _showMsg('date', 'Multiple & PDF schedules cannot be made on Saturday or Sunday. Pick a weekday or use Single.');
       return;
     }
-    if (_currentSenderUsage >= 50) {
+    if (!_isStartedEditLocked && _currentSenderUsage >= 50) {
       if (selectedDate == DateHelpers.todayDmy()) {
         final tmr = DateTime.now().add(const Duration(days: 1));
         _dateController.text = DateHelpers.formatDmy(tmr);
@@ -5676,7 +5683,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     },
                     fieldViewBuilder: (ctx, ctrl, focus, onSubmit) {
                       if (_senderController.text.isNotEmpty && ctrl.text.isEmpty) ctrl.text = _senderController.text;
-                      final isSenderEditLocked = widget.editEmail != null && !widget.isDraft;
+                      final isSenderEditLocked = _isStartedEditLocked;
                       return TextField(
                         controller: ctrl,
                         focusNode: focus,
@@ -5904,7 +5911,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
 
                   // Recipient inputs
 
-                  if (_sendType == 'Single' || _sendType == 'Multiple')
+                  if (_sendType == 'Single')
                     ...List.generate(_emailControllers.length, (i) {
                       while (_emailFocusNodes.length <= i) {
                         _emailFocusNodes.add(FocusNode());
@@ -5915,37 +5922,117 @@ class _ScheduleModalState extends State<_ScheduleModal>
                           controller: _emailControllers[i],
                           focusNode: _emailFocusNodes[i],
                           keyboardType: TextInputType.emailAddress,
-                          onChanged: (val) {
-                            // Auto-append & focus a fresh row up to 50 max in Multiple mode.
-                            if (_sendType == 'Multiple' &&
-                                i == _emailControllers.length - 1 &&
-                                val.trim().isNotEmpty) {
-                              if (_emailControllers.length >= 50) {
-                                _showMultipleLimitPopup();
-                              } else {
-                                _appendMultipleRecipientField(focusNew: true);
-                              }
-                            }
-                          },
                           decoration: InputDecoration(
                             hintText: 'Recipient ${i + 1} email',
                             prefixIcon: const Icon(Icons.email_outlined, size: 18),
-                            suffixIcon: _sendType == 'Multiple' && _emailControllers.length > 1
-                                ? IconButton(
-                                    icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
-                                    onPressed: () {
-                                      setState(() {
-                                        final removed = _emailControllers.removeAt(i);
-                                        removed.dispose();
-                                        if (i < _emailFocusNodes.length) {
-                                          _emailFocusNodes.removeAt(i).dispose();
-                                        }
-                                      });
-                                    },
-                                  )
-                                : null,
                           ),
                         ),
+                      );
+                    })
+                  else if (_sendType == 'Multiple')
+                    Builder(builder: (context) {
+                      final lockedCount = _isStartedEditLocked
+                          ? widget.editEmail!.sentCount.clamp(0, _emailControllers.length)
+                          : 0;
+                      while (_emailFocusNodes.length < _emailControllers.length) {
+                        _emailFocusNodes.add(FocusNode());
+                      }
+                      final pendingCount = _emailControllers.length - lockedCount;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (int i = 0; i < lockedCount; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: TextField(
+                                controller: _emailControllers[i],
+                                focusNode: _emailFocusNodes[i],
+                                readOnly: true,
+                                decoration: InputDecoration(
+                                  prefixIcon: const Icon(Icons.check_circle_rounded, size: 18, color: AppTheme.successGreen),
+                                  suffixIcon: Container(
+                                    margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.successGreen.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'Sent',
+                                      style: TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.successGreen),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (pendingCount > 0)
+                            ReorderableListView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              buildDefaultDragHandles: false,
+                              itemCount: pendingCount,
+                              onReorder: (oldLocal, newLocal) {
+                                setState(() {
+                                  if (newLocal > oldLocal) newLocal -= 1;
+                                  final from = lockedCount + oldLocal;
+                                  final to = lockedCount + newLocal;
+                                  final ctrl = _emailControllers.removeAt(from);
+                                  _emailControllers.insert(to, ctrl);
+                                  if (from < _emailFocusNodes.length) {
+                                    final fn = _emailFocusNodes.removeAt(from);
+                                    _emailFocusNodes.insert(to.clamp(0, _emailFocusNodes.length), fn);
+                                  }
+                                });
+                              },
+                              itemBuilder: (ctx, localIdx) {
+                                final i = lockedCount + localIdx;
+                                final ctrl = _emailControllers[i];
+                                return ReorderableDelayedDragStartListener(
+                                  key: ObjectKey(ctrl),
+                                  index: localIdx,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: TextField(
+                                      controller: ctrl,
+                                      focusNode: _emailFocusNodes[i],
+                                      keyboardType: TextInputType.emailAddress,
+                                      onChanged: (val) {
+                                        // Auto-append & focus a fresh row up to 50 max in Multiple mode.
+                                        if (i == _emailControllers.length - 1 && val.trim().isNotEmpty) {
+                                          if (_emailControllers.length >= 50) {
+                                            _showMultipleLimitPopup();
+                                          } else {
+                                            _appendMultipleRecipientField(focusNew: true);
+                                          }
+                                        }
+                                      },
+                                      decoration: InputDecoration(
+                                        hintText: 'Recipient ${i + 1} email',
+                                        prefixIcon: ReorderableDragStartListener(
+                                          index: localIdx,
+                                          child: const Icon(Icons.drag_handle_rounded, size: 18, color: AppTheme.textLight),
+                                        ),
+                                        suffixIcon: _emailControllers.length - lockedCount > 1
+                                            ? IconButton(
+                                                icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
+                                                onPressed: () {
+                                                  setState(() {
+                                                    final removed = _emailControllers.removeAt(i);
+                                                    removed.dispose();
+                                                    if (i < _emailFocusNodes.length) {
+                                                      _emailFocusNodes.removeAt(i).dispose();
+                                                    }
+                                                  });
+                                                },
+                                              )
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
                       );
                     }),
 
@@ -6228,76 +6315,149 @@ class _ScheduleModalState extends State<_ScheduleModal>
                             border: Border.all(color: AppTheme.border(context)),
                             boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2))],
                           ),
-                          child: ListView.separated(
-                            padding: const EdgeInsets.all(8),
-                            physics: const BouncingScrollPhysics(),
-                            itemCount: _isPdfEmailEditing ? _pdfEmailControllers.length : _pdfEmails.length,
-                            separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border(context)),
-                            itemBuilder: (ctx, idx) {
-                              if (_isPdfEmailEditing) {
-                                return Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-                                  child: Row(
-                                    children: [
-                                      Text('${idx + 1}.', style: TextStyle(fontFamily: 'Inter', fontSize: 11, color: AppTheme.textSecondary(context), fontWeight: FontWeight.w600)),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: TextField(
-                                          controller: _pdfEmailControllers[idx],
-                                          style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textPrimary(context)),
-                                          decoration: const InputDecoration(
-                                            isDense: true,
-                                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          child: _isPdfEmailEditing
+                              ? ListView.separated(
+                                  padding: const EdgeInsets.all(8),
+                                  physics: const BouncingScrollPhysics(),
+                                  itemCount: _pdfEmailControllers.length,
+                                  separatorBuilder: (_, __) => Divider(height: 1, color: AppTheme.border(context)),
+                                  itemBuilder: (ctx, idx) {
+                                    final isLocked = _isStartedEditLocked && idx < widget.editEmail!.sentCount;
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                                      child: Row(
+                                        children: [
+                                          Text('${idx + 1}.', style: TextStyle(fontFamily: 'Inter', fontSize: 11, color: AppTheme.textSecondary(context), fontWeight: FontWeight.w600)),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: TextField(
+                                              controller: _pdfEmailControllers[idx],
+                                              readOnly: isLocked,
+                                              style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textPrimary(context)),
+                                              decoration: const InputDecoration(
+                                                isDense: true,
+                                                contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                              ),
+                                            ),
                                           ),
-                                        ),
+                                          if (!isLocked)
+                                            IconButton(
+                                              icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(),
+                                              onPressed: () {
+                                                final removed = _pdfEmailControllers.removeAt(idx);
+                                                removed.dispose();
+                                                setState(() => _pdfEmails.removeAt(idx));
+                                              },
+                                            ),
+                                        ],
                                       ),
-                                      IconButton(
-                                        icon: const Icon(Icons.remove_circle_outline, color: AppTheme.errorRed, size: 18),
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                        onPressed: () {
-                                          final removed = _pdfEmailControllers.removeAt(idx);
-                                          removed.dispose();
-                                          setState(() => _pdfEmails.removeAt(idx));
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 22, height: 22,
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.primaryBlue.withOpacity(0.12),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: Center(
-                                        child: Text('${idx + 1}', style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: AppTheme.primaryBlue, fontWeight: FontWeight.w700)),
-                                      ),
+                                    );
+                                  },
+                                )
+                              : Builder(builder: (ctx) {
+                                  final lockedCount = _isStartedEditLocked
+                                      ? widget.editEmail!.sentCount.clamp(0, _pdfEmails.length)
+                                      : 0;
+                                  final pendingCount = _pdfEmails.length - lockedCount;
+                                  return SingleChildScrollView(
+                                    padding: const EdgeInsets.all(8),
+                                    physics: const BouncingScrollPhysics(),
+                                    child: Column(
+                                      children: [
+                                        for (int idx = 0; idx < lockedCount; idx++)
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                            child: Row(
+                                              children: [
+                                                Container(
+                                                  width: 22, height: 22,
+                                                  decoration: BoxDecoration(
+                                                    color: AppTheme.successGreen.withValues(alpha: 0.14),
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  child: const Center(
+                                                    child: Icon(Icons.check_rounded, size: 13, color: AppTheme.successGreen),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(child: Text(_pdfEmails[idx], style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textSecondary(context)))),
+                                                const Text('Sent', style: TextStyle(fontFamily: 'Inter', fontSize: 10.5, fontWeight: FontWeight.w700, color: AppTheme.successGreen)),
+                                              ],
+                                            ),
+                                          ),
+                                        if (pendingCount > 0)
+                                          ReorderableListView.builder(
+                                            shrinkWrap: true,
+                                            physics: const NeverScrollableScrollPhysics(),
+                                            buildDefaultDragHandles: false,
+                                            itemCount: pendingCount,
+                                            onReorder: (oldLocal, newLocal) {
+                                              setState(() {
+                                                if (newLocal > oldLocal) newLocal -= 1;
+                                                final from = lockedCount + oldLocal;
+                                                final to = lockedCount + newLocal;
+                                                final email = _pdfEmails.removeAt(from);
+                                                _pdfEmails.insert(to, email);
+                                                if (from < _pdfEmailControllers.length) {
+                                                  final ctrl = _pdfEmailControllers.removeAt(from);
+                                                  _pdfEmailControllers.insert(to.clamp(0, _pdfEmailControllers.length), ctrl);
+                                                }
+                                              });
+                                            },
+                                            itemBuilder: (_, localIdx) {
+                                              final idx = lockedCount + localIdx;
+                                              final addr = _pdfEmails[idx];
+                                              return ReorderableDelayedDragStartListener(
+                                                key: ValueKey('pdf_${idx}_$addr'),
+                                                index: localIdx,
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                                  decoration: BoxDecoration(
+                                                    border: Border(bottom: BorderSide(color: AppTheme.border(context), width: 0.6)),
+                                                  ),
+                                                  child: Row(
+                                                    children: [
+                                                      ReorderableDragStartListener(
+                                                        index: localIdx,
+                                                        child: const Icon(Icons.drag_handle_rounded, size: 17, color: AppTheme.textLight),
+                                                      ),
+                                                      const SizedBox(width: 6),
+                                                      Container(
+                                                        width: 22, height: 22,
+                                                        decoration: BoxDecoration(
+                                                          color: AppTheme.primaryBlue.withOpacity(0.12),
+                                                          shape: BoxShape.circle,
+                                                        ),
+                                                        child: Center(
+                                                          child: Text('${idx + 1}', style: const TextStyle(fontFamily: 'Inter', fontSize: 10, color: AppTheme.primaryBlue, fontWeight: FontWeight.w700)),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 10),
+                                                      Expanded(child: Text(addr, style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textPrimary(context)))),
+                                                      IconButton(
+                                                        tooltip: 'Remove',
+                                                        icon: const Icon(Icons.close_rounded, size: 16, color: AppTheme.errorRed),
+                                                        padding: EdgeInsets.zero,
+                                                        constraints: const BoxConstraints(),
+                                                        onPressed: () {
+                                                          if (idx < _pdfEmailControllers.length) {
+                                                            _pdfEmailControllers.removeAt(idx).dispose();
+                                                          }
+                                                          setState(() => _pdfEmails.removeAt(idx));
+                                                        },
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 10),
-                                    Expanded(child: Text(_pdfEmails[idx], style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppTheme.textPrimary(context)))),
-                                    IconButton(
-                                      tooltip: 'Remove',
-                                      icon: const Icon(Icons.close_rounded, size: 16, color: AppTheme.errorRed),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      onPressed: () {
-                                        if (idx < _pdfEmailControllers.length) {
-                                          _pdfEmailControllers.removeAt(idx).dispose();
-                                        }
-                                        setState(() => _pdfEmails.removeAt(idx));
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
+                                  );
+                                }),
                         ),
                         const SizedBox(height: 8),
                         Row(
@@ -6639,16 +6799,22 @@ class _ScheduleModalState extends State<_ScheduleModal>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: _DateFieldWithQuickButtons(
-                          controller: _dateController,
-                          timeController: _timeController,
-                          isAm: _isAm,
-                          allowWeekend: _sendType == 'Single',
-                          onTodayPicked: () {
-                            if (DateTime.now().hour >= 12 && _isAm) {
-                              setState(() => _isAm = false);
-                            }
-                          },
+                        child: IgnorePointer(
+                          ignoring: _isStartedEditLocked,
+                          child: Opacity(
+                            opacity: _isStartedEditLocked ? 0.55 : 1.0,
+                            child: _DateFieldWithQuickButtons(
+                              controller: _dateController,
+                              timeController: _timeController,
+                              isAm: _isAm,
+                              allowWeekend: _sendType == 'Single',
+                              onTodayPicked: () {
+                                if (DateTime.now().hour >= 12 && _isAm) {
+                                  setState(() => _isAm = false);
+                                }
+                              },
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -6658,6 +6824,7 @@ class _ScheduleModalState extends State<_ScheduleModal>
                             Expanded(
                               child: TextField(
                                 controller: _timeController,
+                                enabled: !_isStartedEditLocked,
                                 keyboardType: TextInputType.number,
                                 inputFormatters: [TimeInputFormatter()],
                                 decoration: const InputDecoration(hintText: '12:00'),
@@ -6665,21 +6832,27 @@ class _ScheduleModalState extends State<_ScheduleModal>
                             ),
                             const SizedBox(width: 8),
                             GestureDetector(
-                              onTap: () {
-                                setState(() => _isAm = !_isAm);
-                                _validateDateTimeRealtime();
-                              },
+                              onTap: _isStartedEditLocked
+                                  ? null
+                                  : () {
+                                      setState(() => _isAm = !_isAm);
+                                      _validateDateTimeRealtime();
+                                    },
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 200),
                                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 17),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.primaryBlue.withOpacity(0.08),
+                                  color: AppTheme.primaryBlue.withOpacity(_isStartedEditLocked ? 0.04 : 0.08),
                                   borderRadius: BorderRadius.circular(14),
                                   border: Border.all(color: AppTheme.primaryBlue.withOpacity(0.3)),
                                 ),
                                 child: Text(
                                   _isAm ? 'AM' : 'PM',
-                                  style: const TextStyle(color: AppTheme.primaryBlue, fontFamily: 'Inter', fontWeight: FontWeight.w700),
+                                  style: TextStyle(
+                                    color: _isStartedEditLocked ? AppTheme.textLight : AppTheme.primaryBlue,
+                                    fontFamily: 'Inter',
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -6688,6 +6861,20 @@ class _ScheduleModalState extends State<_ScheduleModal>
                       ),
                     ],
                   ),
+                  if (_isStartedEditLocked)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, left: 4),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.lock_rounded, size: 13, color: AppTheme.textLight),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Date, time, sender & name are locked after sending has started',
+                            style: TextStyle(fontFamily: 'Inter', fontSize: 11.5, color: AppTheme.textSecondary(context)),
+                          ),
+                        ],
+                      ),
+                    ),
                   _buildFieldMsg(_dateMsg, _isDateErr),
                   const SizedBox(height: 28),
 

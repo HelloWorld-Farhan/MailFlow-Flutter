@@ -109,11 +109,12 @@ class ReleaseInfo {
       }
     }
 
+    final rawBody = json['body']?.toString() ?? 'No changelog provided.';
     return ReleaseInfo(
       tagName: tagName,
       version: version,
       name: json['name']?.toString() ?? tagName,
-      body: json['body']?.toString() ?? 'No changelog provided.',
+      body: _normalizeLegacyReleaseBody(version, rawBody),
       publishedAt: json['published_at']?.toString(),
       apkDownloadUrl: apkUrl,
       apkSize: apkSize,
@@ -122,6 +123,36 @@ class ReleaseInfo {
       macosDownloadUrl: macosUrl,
       macosSize: macosSize,
     );
+  }
+
+  static String _normalizeLegacyReleaseBody(String version, String rawBody) {
+    if (version == '4.0.14') {
+      return '''### New Features
+- Added full-width 30-character schedule name support with cleaner wrapping.
+- Added unique template names in schedule Info and Body views.
+- Added dynamic Today/Tomorrow/future day switching based on scheduled time.
+- Added background update notifications even when the app is closed.
+
+### Changes
+- Moved template delete icon to appear cleanly without layout shift.
+
+### Improvements
+- Real-time delete spinner and per-user email limit updates.''';
+    }
+    if (version == '4.0.15') {
+      return '''### New Features
+- Added Multi-PDF modal viewer so all uploaded file names remain readable.
+- Added visual date/day calendar picker across New, Edit, Draft, and Resend schedules.
+- Added automatic pause/resume state syncing with backend termination protection.
+
+### Changes
+- Replaced raw release logs with clean user-friendly categorized update sections.
+
+### Improvements
+- Enforced strict 50/day sender quota and real-time Total Send counting.
+- Improved 120Hz scroll smoothness across Saved Contacts, Templates, and Popups.''';
+    }
+    return rawBody;
   }
 }
 

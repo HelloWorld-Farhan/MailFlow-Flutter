@@ -330,7 +330,32 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     _spinController.reset();
   }
 
-  Color _colorFor(int count) {
+  String _statusFor(int count, int totalEmailSum) {
+    if (count <= 0) return 'Unused';
+    if (_selectedDate == 'Total') {
+      final share = totalEmailSum > 0 ? count / totalEmailSum : 0.0;
+      if (share >= 0.45) return 'Full';
+      if (share >= 0.25) return 'Near';
+      return 'Safe';
+    }
+    if (count >= _dailyCap) return 'Full';
+    if (count >= 31) return 'Near';
+    return 'Safe';
+  }
+
+  Color _colorFor(int count, [int totalEmailSum = 0]) {
+    if (_selectedDate == 'Total') {
+      switch (_statusFor(count, totalEmailSum)) {
+        case 'Full':
+          return AppTheme.errorRed;
+        case 'Near':
+          return AppTheme.warningAmber;
+        case 'Safe':
+          return AppTheme.successGreen;
+        default:
+          return AppTheme.primaryBlue;
+      }
+    }
     if (count >= _dailyCap) return AppTheme.errorRed;
     if (count >= 31) return AppTheme.warningAmber;
     if (count >= 21) return const Color(0xFFF97316);
@@ -387,23 +412,12 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     return _history[_selectedDate] ?? _todayLimits;
   }
 
-  List<MapEntry<String, int>> get _filteredEntries {
+  List<MapEntry<String, int>> _filterEntries(Map<String, int> dataset, int totalEmailSum) {
     final q = _searchCtrl.text.trim().toLowerCase();
-    final entries = _activeDataset.entries.where((e) {
+    final entries = dataset.entries.where((e) {
       if (q.isNotEmpty && !e.key.contains(q)) return false;
-      final v = e.value;
-      switch (_statusFilter) {
-        case 'Safe':
-          return v > 0 && v < 31;
-        case 'Near':
-          return v >= 31 && v < _dailyCap;
-        case 'Full':
-          return v >= _dailyCap;
-        case 'Unused':
-          return v == 0;
-        default:
-          return true;
-      }
+      if (_statusFilter == 'All') return true;
+      return _statusFor(e.value, totalEmailSum) == _statusFilter;
     }).toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return entries;
@@ -427,11 +441,11 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
       return parsed.isAfter(todayDt);
     }).toList()
       ..sort((a, b) => DateHelpers.parseDmy(a)!.compareTo(DateHelpers.parseDmy(b)!));
-    final entries = _filteredEntries;
     final dataset = _activeDataset;
     final totalUsed = _selectedDate == 'Total'
         ? math.max(_totalDeviceSent, dataset.values.fold<int>(0, (sum, v) => sum + v))
         : dataset.values.fold<int>(0, (sum, v) => sum + v);
+    final entries = _filterEntries(dataset, totalUsed);
     final isAllDays = _selectedDate == 'All' || _selectedDate == 'Total';
     final rawCapacity = isAllDays
         ? dataset.length * _dailyCap * math.max(1, _history.length)
@@ -443,14 +457,18 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
     // Distribution buckets for PowerBI stacked bar
     int safeCount = 0, nearCount = 0, fullCount = 0, unusedCount = 0;
     for (final v in dataset.values) {
-      if (v >= _dailyCap) {
-        fullCount++;
-      } else if (v >= 31) {
-        nearCount++;
-      } else if (v > 0) {
-        safeCount++;
-      } else {
-        unusedCount++;
+      switch (_statusFor(v, totalUsed)) {
+        case 'Full':
+          fullCount++;
+          break;
+        case 'Near':
+          nearCount++;
+          break;
+        case 'Safe':
+          safeCount++;
+          break;
+        default:
+          unusedCount++;
       }
     }
 
@@ -981,10 +999,10 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                   duration: const Duration(milliseconds: 160),
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                   decoration: BoxDecoration(
-                                    color: _colorFor(hoveredEntry.value).withValues(alpha: 0.10),
+                                    color: _colorFor(hoveredEntry.value, totalUsed).withValues(alpha: 0.10),
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
-                                      color: _colorFor(hoveredEntry.value).withValues(alpha: 0.35),
+                                      color: _colorFor(hoveredEntry.value, totalUsed).withValues(alpha: 0.35),
                                     ),
                                   ),
                                   child: Row(
@@ -1011,7 +1029,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                           fontFamily: 'Outfit',
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
-                                          color: _colorFor(hoveredEntry.value),
+                                          color: _colorFor(hoveredEntry.value, totalUsed),
                                         ),
                                       ),
                                     ],
@@ -1031,7 +1049,7 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                                         ? math.max(_dailyCap, entries.first.value)
                                         : _dailyCap;
                                     final ratio = (item.value / cap).clamp(0.0, 1.0);
-                                    final c = _colorFor(item.value);
+                                    final c = _colorFor(item.value, totalUsed);
                                     final isSelected = hoveredEntry?.key == item.key;
                                     final shortName = item.key.split('@').first;
                                     return MouseRegion(
@@ -1144,14 +1162,16 @@ class _EmailLimitScreenState extends State<EmailLimitScreen>
                               (context, index) {
                                 final sender = entries[index].key;
                                 final count = entries[index].value;
-                                return _HoverableQuotaCard(
-                                  sender: sender,
-                                  count: count,
-                                  dailyCap: _dailyCap,
-                                  isAllDays: isAllDays,
-                                  color: _colorFor(count),
-                                  selected: _activeChartSender == sender,
-                                  onTap: () => setState(() => _activeChartSender = sender),
+                                return RepaintBoundary(
+                                  child: _HoverableQuotaCard(
+                                    sender: sender,
+                                    count: count,
+                                    dailyCap: _dailyCap,
+                                    isAllDays: isAllDays,
+                                    color: _colorFor(count, totalUsed),
+                                    selected: _activeChartSender == sender,
+                                    onTap: () => setState(() => _activeChartSender = sender),
+                                  ),
                                 );
                               },
                               childCount: entries.length,

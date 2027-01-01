@@ -1,16 +1,13 @@
-## What's New in MailFlow v5.0.0
+## What's New in MailFlow v5.0.1
 
 ### New Features
-- Dedicated Resend section in Schedule Info showing resend date, scheduled start, and completion time
-- Start and completion dates displayed directly on completed schedule cards
-- Real-time spinner and smart daily-quota confirmation when resuming paused multi-day schedules
+- Drag-and-drop recipient reordering in Multiple & File schedules across New, Draft, and Edit modes, synced directly to cloud dispatch
+- Remaining time indicator (`Left: ...`) displayed next to Total time on schedule cards
 
 ### Changes
-- Sender authentication and recent sender suggestions automatically hide once an account is authenticated
-- Direct Splash Screen launch with instant offline detection and live green cloud connection recovery
-- Accurate Today email limit tracking with automatic midnight reset and real-time updates on schedule creation
+- Locked Schedule Name, Sender, Date, and Time when editing a schedule that has already started sending or completed a day
+- Formatted v4.0.14 and v4.0.15 release notes into clean New Features, Changes, and Improvements sections matching v5.0.0
 
 ### Improvements
-- Accurate time validation when scheduling earlier or later on the same day (1 AM to 10 AM)
-- Eliminated duplicate starting and ongoing notifications across foreground and background sync
-- Smooth 120Hz/144Hz animations and clean multi-day resume scheduling
+- Proportional Safe, Near, Full, and Unused account distribution on the Total Email Limits view
+- 120Hz/144Hz list repaint isolation and optimized campaign update path
